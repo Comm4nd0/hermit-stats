@@ -23,6 +23,9 @@ their creator's own season playlist (found by title instead).
 Selecting 1–3 Hermits compares them side by side (each keeps one colour everywhere). Every chart has a
 **Table** view. The URL keeps the selection, so links can be shared.
 
+Every card and number tile has a **Share** button (a picture or a link straight to it). The page follows the
+system's light or dark theme until one is picked with the Theme button.
+
 ## How it works
 
 ```
@@ -41,8 +44,15 @@ fetching from the server wouldn't work anyway.
   target.
 - Each Hermit's season videos come from their channel's playlist whose title matches; channels without one
   fall back to uploads whose title matches. Livestream / shorts playlists are skipped.
-- `site/data/`: `videos.json` (one row per episode), `words/` and `transcripts/` and `episodes/` (one file per
-  Hermit, loaded when needed), `meta.json`, `status.json`.
+- `site/data/`: `meta.json` and `status.json`, and a folder per season (`season-11/`, `wild-life/`…) holding
+  `videos.json` (one row per episode) and `words/`, `transcripts/` and `episodes/` (one file per Hermit, loaded
+  when needed). Every `.json` has a `.json.gz` beside it, which Caddy serves as it is (`precompressed gzip`).
+  A build writes the data beside the live copy and swaps it in whole at the end, and `build` and `push` hold a
+  lock (`.site.lock`), so two runs can't publish a half-built site.
+- `web/` is the page: plain ES modules, no build step. `app.js` starts it; `tabs.js`, `episode.js` and
+  `status.js` draw the pages; `charts.js`, `share.js`, `stats.js`, `store.js`, `util.js` and `text.js` are what
+  they share. `text.js` mirrors `hermitstats/text.py` (the page counts search hits itself), and both are held to
+  the cases in `tests/fixtures/text.json`.
 - A **mention** is another Hermit's name (or alias) spoken in an episode; the speaker's own name isn't counted.
 - **Who's talking.** Captions don't say, so by default every word in an episode counts as the channel owner's.
   `hermit-stats voices "Season 11"` fixes that from the audio (`speakers.py`): Silero VAD finds the speech, each
@@ -70,6 +80,7 @@ uv run hermit-stats sync Grian Mumbo  # just some Hermits
 uv run hermit-stats import-ytlex ../ytlex/ytlex.db   # one-off: reuse ytlex transcripts
 uv run hermit-stats voices "Season 11"   # who's talking, from the audio (hours; resumable)
 uv run --extra dev pytest             # tests
+npm ci && npm run lint && npm test    # the page: ESLint, and the tokenizer against the build's
 ```
 
 If YouTube says *"Sign in to confirm you're not a bot"*, `sync` stops early (everything fetched so far is
@@ -96,8 +107,10 @@ CPU-only box: caption-less videos beyond the limit wait for the next night, newe
 
 Each run re-lists every Hermit's season playlists and also title-matches their 30 newest uploads, so an
 episode that hasn't been added to the playlist yet is still picked up. Videos that failed (premiere not
-started, members-only for now) are retried on the next run. Only one machine should run the timer: the
-database is the source of truth.
+started, members-only for now) are retried on the next run; private and removed ones only once a week
+(`sync --retry-gone` asks now), and they don't count as failures on the status page. Only one machine should
+run the timer: the database is the source of truth. `logs/update.log` and `logs/voices.log` are rotated at
+5 MB (`deploy/rotate-log.sh`, one old copy kept).
 
 `voices` runs on the desktop against a copy of CT 112's database, so its `speech` rows are copied back by hand
 (only that table; everything else stays CT 112's):
@@ -125,4 +138,9 @@ A record for `@` → `178.104.29.66` and `www` as a CNAME to it. Caddy fetches c
 
 ```sh
 uv run --extra dev pytest -q
+npm ci && npm run lint && npm test
 ```
+
+`uv run --extra dev` installs what `uv.lock` says, which puts yt-dlp back to the locked version: run
+`uv pip install --upgrade 'yt-dlp[default]'` afterwards on a machine that also syncs (the timer does this itself).
+GitHub runs both on every push (`.github/workflows/ci.yml`).
