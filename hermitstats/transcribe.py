@@ -39,8 +39,10 @@ def _parse_json3(data: dict) -> list[dict]:
     return segments
 
 
-def from_captions(info: dict, lang: str = "en", allow_auto: bool = True) -> tuple[str, str, list[dict]] | None:
-    """Return (source, language, segments) from YouTube captions, or None if unavailable."""
+def from_captions(info: dict, lang: str = "en", allow_auto: bool = True,
+                  cookies: Cookies | None = None) -> tuple[str, str, list[dict]] | None:
+    """Return (source, language, segments) from YouTube captions, or None if unavailable. The caption file is
+    fetched with the same cookies as the video's details: without them YouTube rate-limits it sooner (429)."""
     candidates = [("manual-captions", info.get("subtitles") or {})]
     if allow_auto:
         candidates.append(("auto-captions", info.get("automatic_captions") or {}))
@@ -52,7 +54,7 @@ def from_captions(info: dict, lang: str = "en", allow_auto: bool = True) -> tupl
         fmt = next((f for f in formats if f.get("ext") == "json3"), None)
         if not fmt:
             continue
-        with yt_dlp.YoutubeDL({"quiet": True}) as ydl:
+        with yt_dlp.YoutubeDL({"quiet": True, **(cookies.opts() if cookies else {})}) as ydl:
             data = json.loads(ydl.urlopen(fmt["url"]).read().decode("utf-8"))
         segments = _parse_json3(data)
         if segments:

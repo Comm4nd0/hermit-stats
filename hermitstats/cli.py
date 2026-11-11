@@ -1,6 +1,8 @@
 """hermit-stats: sync Hermitcraft playlists, build the stats site, publish it."""
 
 import argparse
+import contextlib
+import fcntl
 import functools
 import json
 import random
@@ -12,10 +14,11 @@ import subprocess
 import sys
 import time
 import webbrowser
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
 from rich.console import Console
+from rich.markup import escape
 from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn, TimeElapsedColumn
 from rich.table import Table
 
@@ -29,6 +32,15 @@ console = Console()
 
 def _cfg(args):
     return configmod.load(args.config)
+
+
+@contextlib.contextmanager
+def _site_lock(out: Path):
+    """One build or push of a site at a time: the nightly update and the voices run both end with them, and
+    a push halfway through another's build would publish a mix. Waits for whoever holds it."""
+    with open(out.with_name(f".{out.name}.lock"), "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
 
 
 # ---------------------------------------------------------------- sync
@@ -139,7 +151,7 @@ def _fetch(vid: str, need_transcript: bool, colls: list, args):
     need_transcript = need_transcript and _in_season(colls, meta["upload_date"])
     captions = None
     if need_transcript and args.whisper != "always":
-        captions = from_captions(info, args.lang, allow_auto=True)
+        captions = from_captions(info, args.lang, allow_auto=True, cookies=_cookies(args))
     return meta, info, captions, need_transcript
 
 
@@ -165,8 +177,9 @@ def cmd_sync(args) -> int:
                 console.print(f"  [red]{h.name}: {str(e).splitlines()[0][:160]}[/]")
 
     slugs = {h.slug for h in hermits}
-    todo = [r for r in db.pending(conn) if conn.execute(
-        "SELECT hermit FROM channels WHERE id=?", (r["channel"],)).fetchone()[0] in slugs]
+    known = {r["id"]: r["hermit"] for r in conn.execute("SELECT id, hermit FROM channels")}
+    have = db.transcribed(conn)
+    todo = [r for r in db.pending(conn) if known.get(r["channel"]) in slugs]
     # Recent uploads' views and likes still move: refresh them once a week for two months.
     stale_before = time.time() - 7 * 86400
     recent = time.strftime("%Y%m%d", time.gmtime(time.time() - 60 * 86400))
@@ -190,87 +203,108 @@ def cmd_sync(args) -> int:
         if coll in rank:
             colls_of.setdefault(vid, []).append(cfg.collections[rank[coll]])
     # A loose title pattern (Season 1's) also matches later seasons' episodes; their dates rule them out.
-    todo = [r for r in todo if db.has_transcript(conn, r["id"]) or _in_season(colls_of.get(r["id"]), r["upload_date"])]
-    todo.sort(key=lambda r: (db.has_transcript(conn, r["id"]), season.get(r["id"], len(rank))))
+    todo = [r for r in todo if r["id"] in have or _in_season(colls_of.get(r["id"]), r["upload_date"])]
+    # A private or removed video rarely comes back: ask again once a week, not every night.
+    again = time.time() - builder.RETRY_GONE_DAYS * 86400
+    resting = [r for r in todo if r["id"] not in have and r["error"] and (r["error_at"] or 0) > again
+               and builder.reason(r["error"]) in builder.GONE]
+    if resting and not args.retry_gone:
+        todo = [r for r in todo if r not in resting]
+        console.print(f"[dim]{len(resting)} private or removed videos are left until their weekly retry[/]")
+    todo.sort(key=lambda r: (r["id"] in have, season.get(r["id"], len(rank))))
     if args.limit:
         todo = todo[:args.limit]
     work = [(r, True) for r in todo] + [(r, False) for r in refresh]
     console.print(f"\n[bold]{len(todo)}[/] videos to transcribe, {len(refresh)} to refresh")
     run = {"started": started, "todo": len(todo), "refresh": len(refresh), "processed": 0, "transcribed": 0,
-           "whispered": 0, "failed": 0, "bot_check": False}
+           "whispered": 0, "failed": 0, "gone": 0, "bot_check": False}
     if not work:
         _record_sync(conn, run)
         return 0
 
     whisper = Whisper(args.model, args.device, args.cache) if args.whisper != "never" else None
-    known = {r["id"]: r["hermit"] for r in conn.execute("SELECT id, hermit FROM channels")}
-    done = failed = whispered = transcribed = bot = 0
+    done = failed = gone = whispered = transcribed = bot = 0
     progress = Progress(TextColumn("{task.description}"), BarColumn(), MofNCompleteColumn(),
                         TimeElapsedColumn(), console=console)
     with progress, ThreadPoolExecutor(args.workers) as pool:
         task = progress.add_task("Fetching", total=len(work))
-        futures = {pool.submit(_fetch, r["id"], need and not db.has_transcript(conn, r["id"]), colls_of.get(r["id"]), args): (r, need)
-                   for r, need in work}
-        for fut in as_completed(futures):
-            if args.hours and time.time() > started + args.hours * 3600:
-                for f in futures:
-                    f.cancel()
-                run["out_of_time"] = True
-                progress.console.print(f"\n[yellow]{args.hours:g} h is up:[/] stopping here so the site gets built; "
-                                       "the next run carries on.")
-                break
-            r, need = futures[fut]
-            progress.update(task, description=f"[dim]{(r['title'] or r['id'])[:50]}")
-            try:
-                meta, info, captions, wanted = fut.result()
-                owner = info.get("channel_id") or r["channel"]
-                if (info.get("uploader_id") or "").lower().lstrip("@") in cfg.archive_channels:
-                    owner = r["channel"]    # a reupload of a hermit's episode: still theirs
-                if owner not in known:      # a collab upload from someone not in the roster
-                    db.upsert_channel(conn, owner, None, info.get("channel"), info.get("channel_url"), None)
-                    known[owner] = None
-                db.upsert_video(conn, owner, meta)
-                if need and not wanted:
-                    db.set_error(conn, r["id"], None)
-                elif need and not db.has_transcript(conn, r["id"]):
-                    result = captions
-                    budget_left = args.whisper_limit is None or whispered < args.whisper_limit
-                    if result is None and whisper is not None and budget_left:
-                        progress.update(task, description=f"[yellow]whisper[/] {(r['title'] or r['id'])[:42]}")
-                        conn.commit()      # Whisper takes minutes: don't hold the write lock (and block builds) meanwhile
-                        result = whisper.transcribe(r["id"], args.lang, False, _cookies(args))
-                        whispered += 1
-                    if result is None and not budget_left:
-                        progress.console.print(f"[dim]whisper limit reached, next run:[/] {meta['title']}")
-                        db.set_error(conn, r["id"], "whisper-wait")
-                    elif result is None:
-                        progress.console.print(f"[yellow]no transcript:[/] {meta['title']}")
-                        db.set_error(conn, r["id"], "no-transcript")
-                    else:
-                        db.save_transcript(conn, r["id"], *result)
-                        transcribed += 1
-                done += 1
-            except Exception as e:   # private, members-only, premiere not started...
-                failed += 1
-                msg = str(e).splitlines()[0]
-                progress.console.print(f"[red]failed[/] {r['id']}: {msg[:150]}")
-                if need:
-                    db.set_error(conn, r["id"], msg[:500])
-                bot = bot + 1 if "not a bot" in msg else 0
-                if bot >= 5:
-                    run["bot_check"] = True
-                    for f in futures:
-                        f.cancel()
-                    progress.console.print(
-                        "\n[red bold]YouTube is bot-checking this IP.[/] Stopped early; everything fetched so far is "
-                        "saved. Wait an hour and re-run, or add [bold]--cookies-from-browser chromium[/] or [bold]--cookies FILE[/].")
+        queue, running, stop = iter(work), {}, False
+        while not stop:
+            # Only a few fetches ahead of the saving (and of Whisper, which takes minutes a video), so their
+            # metadata doesn't pile up in memory through a long backfill.
+            while len(running) < args.workers + 2:
+                if args.hours and time.time() > started + args.hours * 3600:
+                    run["out_of_time"] = stop = True
+                    progress.console.print(f"\n[yellow]{args.hours:g} h is up:[/] stopping here so the site gets "
+                                           "built; the next run carries on.")
                     break
-            finally:
-                conn.commit()
-                progress.advance(task)
-    run.update(processed=done, transcribed=transcribed, whispered=whispered, failed=failed)
+                r, need = next(queue, (None, None))
+                if r is None:
+                    break
+                fut = pool.submit(_fetch, r["id"], need and r["id"] not in have, colls_of.get(r["id"]), args)
+                running[fut] = (r, need)
+            if stop or not running:
+                break
+            finished, _ = wait(running, return_when=FIRST_COMPLETED)
+            for fut in finished:
+                r, need = running.pop(fut)
+                progress.update(task, description=f"[dim]{(r['title'] or r['id'])[:50]}")
+                try:
+                    meta, info, captions, wanted = fut.result()
+                    owner = info.get("channel_id") or r["channel"]
+                    if (info.get("uploader_id") or "").lower().lstrip("@") in cfg.archive_channels:
+                        owner = r["channel"]    # a reupload of a hermit's episode: still theirs
+                    if owner not in known:      # a collab upload from someone not in the roster
+                        db.upsert_channel(conn, owner, None, info.get("channel"), info.get("channel_url"), None)
+                        known[owner] = None
+                    db.upsert_video(conn, owner, meta)
+                    if need and not wanted:
+                        db.set_error(conn, r["id"], None)
+                    elif need and r["id"] not in have:
+                        result = captions
+                        budget_left = args.whisper_limit is None or whispered < args.whisper_limit
+                        if result is None and whisper is not None and budget_left:
+                            progress.update(task, description=f"[yellow]whisper[/] {(r['title'] or r['id'])[:42]}")
+                            conn.commit()      # Whisper takes minutes: don't hold the write lock (and block builds) meanwhile
+                            result = whisper.transcribe(r["id"], args.lang, False, _cookies(args))
+                            whispered += 1
+                        if result is None and not budget_left:
+                            progress.console.print(f"[dim]whisper limit reached, next run:[/] {meta['title']}")
+                            db.set_error(conn, r["id"], "whisper-wait")
+                        elif result is None:
+                            progress.console.print(f"[yellow]no transcript:[/] {meta['title']}")
+                            db.set_error(conn, r["id"], "no-transcript")
+                        else:
+                            db.save_transcript(conn, r["id"], *result)
+                            have.add(r["id"])
+                            transcribed += 1
+                    done += 1
+                    bot = 0
+                except Exception as e:   # private, members-only, premiere not started...
+                    msg = str(e).splitlines()[0]
+                    if builder.reason(msg) in builder.GONE:      # not this run's fault, and not news
+                        gone += 1
+                        progress.console.print(f"[dim]gone[/] {r['id']}: {escape(msg[:150])}")
+                    else:
+                        failed += 1
+                        progress.console.print(f"[red]failed[/] {r['id']}: {escape(msg[:150])}")
+                    if need:
+                        db.set_error(conn, r["id"], msg[:500])
+                    bot = bot + 1 if "not a bot" in msg else 0
+                finally:
+                    conn.commit()
+                    progress.advance(task)
+            if bot >= 5:
+                run["bot_check"] = stop = True
+                progress.console.print(
+                    "\n[red bold]YouTube is bot-checking this IP.[/] Stopped early; everything fetched so far is "
+                    "saved. Wait an hour and re-run, or add [bold]--cookies-from-browser chromium[/] or [bold]--cookies FILE[/].")
+        for f in running:
+            f.cancel()
+    run.update(processed=done, transcribed=transcribed, whispered=whispered, failed=failed, gone=gone)
     _record_sync(conn, run)
-    console.print(f"\n[green]{done}[/] processed ({whispered} via Whisper), [red]{failed}[/] failed. "
+    console.print(f"\n[green]{done}[/] processed ({whispered} via Whisper), [red]{failed}[/] failed"
+                  f"{f', {gone} private or removed' if gone else ''}. "
                   f"Next: [bold]hermit-stats build[/]")
     return 0
 
@@ -341,7 +375,7 @@ def cmd_voices(args) -> int:
                 except Exception as e:
                     failed += 1
                     msg = str(e).splitlines()[0]
-                    progress.console.print(f"[red]failed[/] {v['id']}: {msg[:150]}")
+                    progress.console.print(f"[red]failed[/] {v['id']}: {escape(msg[:150])}")
                     bot = bot + 1 if "not a bot" in msg else 0
                 progress.advance(task)
             if bot >= 5:
@@ -404,7 +438,8 @@ def cmd_build(args) -> int:
         cfg.collections = [c for c in cfg.collections if c.name in args.season]
     conn = db.connect(args.db)
     t = time.time()
-    r = builder.build(conn, cfg, args.out, log=console.print)
+    with _site_lock(args.out):
+        r = builder.build(conn, cfg, args.out, log=console.print)
     console.print(f"Built [bold]{args.out}[/]: {r['videos']} videos, {r['hermits']} Hermits, "
                   f"{r['bytes'] / 1e6:.1f} MB in {time.time() - t:.0f}s")
     return 0
@@ -437,10 +472,11 @@ def cmd_push(args) -> int:
         console.print("[red]rsync is not installed[/]")
         return 1
     # --delay-updates: files are swapped in at the end, so visitors never see a half-written data set.
-    cmd = ["rsync", "-az", "--delete", "--delay-updates", "--chmod=D755,F644",
+    cmd = ["rsync", "-az", "--delete", "--delay-updates", "--chmod=D755,F644", "--exclude=/.data-*",
            f"{args.out}/", cfg.deploy_target]
     console.print("$ " + " ".join(cmd))
-    rc = subprocess.run(cmd).returncode
+    with _site_lock(args.out):
+        rc = subprocess.run(cmd).returncode
     if rc == 0 and cfg.site_url:
         console.print(f"[green]Published[/] {cfg.site_url}")
     return rc
@@ -476,6 +512,8 @@ def main(argv=None) -> int:
         s.add_argument("--no-discover", action="store_true", help="skip re-listing playlists")
         s.add_argument("--no-refresh", action="store_true", help="don't refresh recent videos' view counts")
         s.add_argument("--refresh-all", action="store_true", help="refresh metadata of every video")
+        s.add_argument("--retry-gone", action="store_true",
+                       help="ask again about private / removed videos now, not at their weekly retry")
         s.add_argument("--limit", type=int, help="transcribe at most N videos this run")
         s.add_argument("--hours", type=float, metavar="H",
                        help="stop starting new videos after H hours (update: 6, so a long backfill still publishes)")
@@ -537,7 +575,11 @@ def main(argv=None) -> int:
     s.set_defaults(fn=cmd_status)
 
     args = p.parse_args(argv)
-    return args.fn(args)
+    try:
+        return args.fn(args)
+    except configmod.ConfigError as e:
+        console.print(f"[red]{e}[/]")
+        return 1
 
 
 if __name__ == "__main__":

@@ -1,0 +1,31 @@
+{
+ "_": "Shared by tests/test_text.py and tests/js/text.test.js: the page's tokenizer and phrase counting must agree with the build's.",
+ "tokenize": [
+  ["Oh no. Oh no, oh NO!", ["oh", "no", "oh", "no", "oh", "no"]],
+  ["Grian's base (laughs) isn’t [Music] done", ["grian's", "base", "isn't", "done"]],
+  ["it's 3 o'clock: 12,000 diamonds", ["it's", "3", "o'clock", "12", "000", "diamonds"]],
+  ["don't-stop   e-mail café", ["don't", "stop", "e", "mail", "caf"]],
+  ["", []],
+  ["[Applause]", []],
+  ["MUMBO!!! mumbo jumbo…", ["mumbo", "mumbo", "jumbo"]],
+  ["rock 'n' roll 'quoted' words'", ["rock", "n", "roll", "quoted", "words"]]
+ ],
+ "phrases": [
+  ["Oh no. Oh no, oh NO!", "oh no", 3],
+  ["I know, no way. No!", "no", 2],
+  ["let's go let's go, lets go", "let's go", 2],
+  ["the shopping district, shopping district!", "Shopping District", 2],
+  ["a b a b a", "a b a", 2],
+  ["nothing here", "diamonds", 0],
+  ["oh [Music] no", "oh no", 1]
+ ],
+ "noise": [
+  ["da da da", true],
+  ["mm hm mm", true],
+  ["oh no", false],
+  ["um", true],
+  ["hello there", false],
+  ["uh huh", true],
+  ["go go", true]
+ ]
+}

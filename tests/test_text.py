@@ -1,7 +1,15 @@
-from hermitstats import build, text
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from hermitstats import build, config, text
 from hermitstats.config import Collection, Hermit
 from hermitstats.mentions import MentionFinder
-import re
+
+# The page counts search hits itself: tests/js/text.test.js holds web/text.js to the same cases.
+CASES = json.loads((Path(__file__).parent / "fixtures" / "text.json").read_text())
 
 HERMITS = [
     Hermit("PearlescentMoon", "@PearlescentMoon", ["pearl", "pearlescent moon"], ["ender pearl", "ender pearls"]),
@@ -39,8 +47,16 @@ def test_caption_heat_artifact_becomes_music():
 
 def test_phrase_counting_and_ngrams():
     toks = text.tokenize("Oh no. Oh no, oh NO!")
-    assert text.count_phrase(toks, ("oh", "no")) == 3
     assert text.ngram_index(toks)[("oh", "no")] == 3
+
+
+def test_the_page_and_the_build_agree_on_words_and_phrases():
+    for said, want in CASES["tokenize"]:
+        assert text.tokenize(said) == want
+    for said, phrase, want in CASES["phrases"]:
+        assert text.ngram_index(text.tokenize(said), 3)[text.phrase_tokens(phrase)] == want, (said, phrase)
+    for phrase, want in CASES["noise"]:
+        assert build.is_noise(phrase) is want, phrase
 
 
 def test_mattr_is_length_fair():
@@ -76,3 +92,60 @@ def test_only_listed_channels_only_join_collections_that_name_them():
     life = Collection("Nice Life", re.compile(r"x"), None, members=["grian", "inthelittlewood"])
     assert season.includes(HERMITS[2]) and not season.includes(martyn)
     assert life.includes(martyn) and life.includes(HERMITS[2]) and not life.includes(HERMITS[1])
+
+
+# ---------------------------------------------------------------- hermits.toml
+
+TOML = """
+[series.Hermitcraft]
+playlist = 'hermitcraft\\s*(season\\s*)?({n})\\b'
+video_title = 'hermitcraft\\s*(season\\s*)?({n})\\b'
+skip = 'stream'
+
+[[collection]]
+name = "Season 9"
+number = '9|ix'
+
+[[collection]]
+name = "Season 11"
+playlist = 'eleven'
+skip = 'shorts'
+
+[[hermit]]
+name = "Grian"
+channel = "@Grian"
+aliases = ["grian"]
+"""
+
+
+def _load(tmp_path, toml):
+    path = tmp_path / "hermits.toml"
+    path.write_text(toml)
+    return config.load(path)
+
+
+def test_a_series_gives_its_collections_their_patterns_and_skip(tmp_path):
+    s9, s11 = _load(tmp_path, TOML).collections
+    assert s9.playlist.search("Hermitcraft Season IX") and not s9.playlist.search("Hermitcraft Season 10")
+    assert s9.video_title.pattern == s9.playlist.pattern and s9.skip.pattern == "stream"
+    # a collection's own patterns win; what it doesn't set still comes from the series
+    assert s11.playlist.pattern == "eleven" and s11.skip.pattern == "shorts"
+    assert s11.video_title is None      # the series' needs a number, and this one has its own playlist pattern
+
+
+def test_a_misspelt_key_is_an_error_not_ignored(tmp_path):
+    with pytest.raises(config.ConfigError, match="only_listd in hermit 'Grian'"):
+        _load(tmp_path, TOML + "only_listd = true\n")
+    with pytest.raises(config.ConfigError, match="unknown key"):
+        _load(tmp_path, "sidee_series = 'x'\n" + TOML)
+
+
+def test_a_collection_needs_a_playlist_pattern_or_a_number(tmp_path):
+    with pytest.raises(config.ConfigError, match="Season 8"):
+        _load(tmp_path, TOML.replace("[[hermit]]", '[[collection]]\nname = "Season 8"\n\n[[hermit]]'))
+
+
+def test_the_real_config_loads():
+    cfg = config.load(Path(__file__).parent.parent / "hermits.toml")
+    assert cfg.collections and cfg.hermits
+    assert all(c.skip for c in cfg.collections)

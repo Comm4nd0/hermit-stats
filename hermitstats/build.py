@@ -2,8 +2,10 @@
 transcripts as JSON, next to the page in web/. All the heavy lifting happens here, on the home machine;
 the server only serves files."""
 
+import gzip
 import json
 import math
+import os
 import re
 import shutil
 import time
@@ -19,6 +21,7 @@ from .mentions import MentionFinder
 WEB = Path(__file__).resolve().parent.parent / "web"
 TOP_WORDS, TOP_BIGRAMS, TOP_TRIGRAMS = 1500, 600, 400
 CHUNK_SECONDS = 20  # transcript search granularity
+AVATAR_DAYS = 30    # a channel's picture is fetched again once the copy is this old
 WEEK_DAYS = 7       # "words of the week": the last 7 days of uploads in a collection
 # Sounds and hesitation, not phrases: one word repeated ("da da da") or only these ("mm hm mm").
 NOISE = frozenset("mm hm hmm mhm um uh ah oh eh huh".split())
@@ -213,7 +216,12 @@ def week_start(upload_dates: list[str]) -> str | None:
     return d.strftime("%Y%m%d")
 
 
-def reason(error: str | None, details_at: int | None) -> str:
+# Reasons that won't change overnight: sync retries these once a week, and they aren't failures of the run.
+GONE = frozenset({"Private video", "Unavailable"})
+RETRY_GONE_DAYS = 7
+
+
+def reason(error: str | None) -> str:
     """Why a video has no transcript yet, in words for the status page (never the raw error, which can
     carry local paths)."""
     if not error:
@@ -224,6 +232,7 @@ def reason(error: str | None, details_at: int | None) -> str:
         return "No captions, no Whisper transcript"
     e = error.lower()
     for keys, label in ((("not a bot",), "YouTube bot check"),
+                        (("429", "too many requests"), "YouTube rate limit"),
                         (("premiere", "live event", "will begin"), "Premiere not started"),
                         (("members",), "Members-only"),
                         (("private",), "Private video"),
@@ -243,7 +252,7 @@ def status(conn, cfg: Config) -> dict:
         cs = [c for c in r["collections"] if c in colls and colls[c].wants("", r["upload_date"])]
         if cs:
             waiting.append({"id": r["id"], "h": r["hermit"], "c": cs, "t": r["title"], "d": _date(r["upload_date"]),
-                            "why": reason(r["error"], r["details_at"]), "at": r["error_at"]})
+                            "why": reason(r["error"]), "at": r["error_at"]})
     # Episodes missing from their creator's season playlist. A title that no longer matches the season was
     # probably renamed since it was imported, so it isn't listed as one.
     order = {c.name: i for i, c in enumerate(cfg.collections)}
@@ -269,166 +278,217 @@ def teams(coll, hermits: dict, present: set) -> dict[str, list[str]]:
 
 
 def _avatar(url: str | None, dest: Path) -> bool:
-    if dest.exists():
+    """Keep a small copy of the channel's picture, fetched again every AVATAR_DAYS so a new one shows up.
+    A failed fetch keeps the copy there is."""
+    if dest.exists() and (not url or time.time() - dest.stat().st_mtime < AVATAR_DAYS * 86400):
         return True
     if not url:
         return False
     # yt3 avatar URLs take a size suffix: ...=s900-c-k-... -> ...=s176-c-k-...
     small = re.sub(r"=s\d+", "=s176", url) if "=s" in url else url + "=s176"
+    tmp = dest.with_suffix(".part")
     try:
         with urllib.request.urlopen(small, timeout=20) as r:
-            dest.write_bytes(r.read())
-        return True
+            tmp.write_bytes(r.read())
+        os.replace(tmp, dest)      # never a half-written picture
     except OSError:
-        return False
+        tmp.unlink(missing_ok=True)
+    return dest.exists()
+
+
+def _dump(path: Path, obj) -> None:
+    path.write_text(json.dumps(obj, separators=(",", ":")))
+
+
+def phrase_counts(toks: list[str]) -> tuple[Counter, Counter, Counter, Counter]:
+    """(every 1-3-gram by tuple, interesting words, two-word phrases, three-word phrases) in some speech."""
+    grams = text.ngram_index(toks, 3)
+    uni = Counter(w for w in toks if text.interesting(w))
+    bi = Counter({" ".join(g): c for g, c in grams.items()
+                  if len(g) == 2 and text.interesting(g[0]) and text.interesting(g[1])})
+    tri = Counter({" ".join(g): c for g, c in grams.items()
+                   if len(g) == 3 and text.interesting(g[0]) and text.interesting(g[2])})
+    return grams, uni, bi, tri
+
+
+class _Tally:
+    """A season's running counts per speaker: their words and phrases, wherever they said them."""
+
+    def __init__(self):
+        self.words, self.bigrams, self.trigrams = defaultdict(Counter), defaultdict(Counter), defaultdict(Counter)
+        self.spread = defaultdict(Counter)       # phrase -> episodes it's said in
+        self.totals = Counter()                  # every word, common ones too
+
+    def add(self, slug: str, n_words: int, uni: Counter, bi: Counter, tri: Counter) -> None:
+        self.words[slug].update(uni)
+        self.bigrams[slug].update(bi)
+        self.trigrams[slug].update(tri)
+        self.totals[slug] += n_words
+        self.spread[slug].update(bi.keys())
+        self.spread[slug].update(tri.keys())
+
+
+def _episode(v: dict, slug: str, tally: _Tally, finder: MentionFinder, hermits: dict, lexicon: dict, respell):
+    """One episode: (its videos.json row, transcript chunks, mention times, its owner's interesting words).
+    Adds what the owner and any other Hermits heard in it said to the season's tally."""
+    said, guests, air, segments = split_speakers(v, slug, hermits)
+    said, guests = respell(said), {g: respell(t) for g, t in guests.items()}
+    segments = [{**s, "text": respell(s["text"])} for s in segments]
+    raw = text.clean(said)
+    toks = text.tokenize(raw)
+    grams, uni, bi, tri = phrase_counts(toks)
+    tally.add(slug, len(toks), uni, bi, tri)
+    lex = {}
+    for g, terms in lexicon.items():
+        found = {" ".join(t): grams[t] for t in terms if grams[t]}
+        if found:
+            lex[g] = found
+    # Other Hermits heard in the episode: their words and phrases count as theirs, and so do the names they say.
+    heard = {}
+    for g, gsaid in guests.items():
+        gt = text.tokenize(text.clean(gsaid))
+        tally.add(g, len(gt), *phrase_counts(gt)[1:])
+        heard[g] = {"w": len(gt), "m": dict(finder.count(gt, skip=g))}
+
+    dur = v["duration"] or 0
+    # Pace is the owner's words over the time others weren't talking.
+    own_secs = max(dur - sum(t for g, t in (air or {}).items() if g in guests), dur / 5)
+    sw, cv = conversations(segments, hermits) if air is not None else ({}, {})
+    row = {
+        "id": v["id"], "h": slug, "c": v["collections"], "t": v["title"], "d": _date(v["upload_date"]),
+        "ts": v["timestamp"], "dur": round(dur), "v": v["view_count"], "l": v["like_count"],
+        "cm": v["comment_count"], "ep": episode_number(v["title"]), "src": v["source"], "a": v["added_at"],
+        "w": len(toks), "u": len(set(toks)), "r": text.mattr(toks),
+        "wpm": round(len(toks) / (own_secs / 60), 1) if dur else None,
+        "laugh": text.laughs(raw), "music": text.music_cues(text.clean(v["text"])),
+        "m": dict(finder.count(toks, skip=slug)),
+        "tm": sorted(set(finder.count(text.tokenize(v["title"] or ""), skip=slug))), "lex": lex,
+        "open": " ".join(toks[:14]), "close": " ".join(toks[-14:]),
+        # "os": the seconds `wpm` is over, so the page can work out a season's pace the same way.
+        **({"sp": {k: round(t) for k, t in air.items()}, "os": round(own_secs), "g": heard, "sw": sw, "cv": cv}
+           if air is not None else {}),
+    }
+    chunks = _chunks(segments, slug if air is not None else None)
+    return row, chunks, mention_times(finder, segments, slug), uni
+
+
+def _season(conn, cfg: Config, coll, base: Path, finder: MentionFinder, hermits: dict, lexicon: dict, log) -> dict | None:
+    """Write one collection's folder, one hermit at a time so a season's transcripts are never all in memory.
+    Returns what the site-wide files need from it, or None when it has no episodes yet."""
+    colls = {c.name: c for c in cfg.collections}
+    dates = [d for d in db.upload_dates(conn, coll.name) if coll.wants("", d)]
+    start = week_start(dates)
+    if not start:
+        return None
+    log(f"{coll.name}: analysing {len(dates)} transcribed videos")
+    cast = [h for h in cfg.hermits if coll.includes(h)]
+    fixes = {wrong: right for h in cast for wrong, right in h.respell.items()}
+    respell = text.respeller(fixes, [e for h in cast for e in h.exclude])
+    for d in ("words", "transcripts", "episodes"):
+        (base / d).mkdir(parents=True, exist_ok=True)
+    tally, n_eps = _Tally(), Counter()
+    recent = Counter()                                     # words in the season's last week
+    rows, ids = [], set()
+    counts, voiced = defaultdict(Counter), Counter()       # slug -> transcript source -> episodes; split / all
+
+    def finish(slug, transcripts, episodes, ep_words):
+        """A hermit's videos are done: their standout words per episode, then their files."""
+        season = tally.words[slug]
+        for vid, ep in episodes.items():
+            freq, n = ep_words[vid]
+            ep["x"] = _distinctive(freq, season, top=15, min_count=4, n_target=n) \
+                if sum(season.values()) > n else []
+        _dump(base / "transcripts" / f"{slug}.json", transcripts)
+        _dump(base / "episodes" / f"{slug}.json", episodes)
+
+    slug = None
+    transcripts, episodes, ep_words = {}, {}, {}
+    for v in db.analysable(conn, coll.name):
+        if not coll.wants("", v["upload_date"]):     # dates are only known once details are fetched
+            continue
+        if v["hermit"] != slug:
+            if slug:
+                finish(slug, transcripts, episodes, ep_words)
+            slug, transcripts, episodes, ep_words = v["hermit"], {}, {}, {}
+        v["collections"] = [c for c in v["collections"] if c in colls and colls[c].wants("", v["upload_date"])]
+        row, chunks, mentions, uni = _episode(v, slug, tally, finder, hermits, lexicon, respell)
+        rows.append(row)
+        transcripts[v["id"]] = chunks
+        episodes[v["id"]] = {"mt": mentions}
+        ep_words[v["id"]] = (Counter({w: c for w, c in uni.items() if c >= 4}), sum(uni.values()))
+        n_eps[slug] += 1
+        if (v["upload_date"] or "") >= start:
+            recent.update(uni)
+        counts[slug][v["source"]] += 1
+        voiced["all"] += 1
+        voiced["split"] += "sp" in row
+        ids.add(v["id"])
+    if slug:
+        finish(slug, transcripts, episodes, ep_words)
+    del transcripts, episodes, ep_words
+
+    words, bigrams, trigrams = tally.words, tally.bigrams, tally.trigrams
+    everyone, everyone_b, everyone_t = Counter(), Counter(), Counter()
+    for s in words:
+        everyone.update(words[s])
+        everyone_b.update(bigrams[s])
+        everyone_t.update(trigrams[s])
+    for s in words:
+        own = {t for a in hermits[s].aliases for t in text.phrase_tokens(a)}
+        others = sum(everyone.values()) > sum(words[s].values())
+        _dump(base / "words" / f"{s}.json", {
+            "n": tally.totals[s],
+            "w": words[s].most_common(TOP_WORDS),
+            "b": bigrams[s].most_common(TOP_BIGRAMS),
+            "t": trigrams[s].most_common(TOP_TRIGRAMS),
+            "x": [x for x in _distinctive(words[s], everyone, top=60) if x[0] not in own][:40] if others else [],
+            "p": catchphrases(bigrams[s], trigrams[s], everyone_b, everyone_t, own, tally.spread[s], n_eps[s])
+            if others else [],
+        })
+    _dump(base / "videos.json", rows)
+    return {
+        "season": {"name": coll.name, "slug": coll.slug, "series": coll.series, **({"respell": fixes} if fixes else {})},
+        "week": {"from": _date(start), "to": _date(max(dates)),
+                 "words": [x for x in _distinctive(recent, everyone, top=15, min_count=10) if x[1] > 0]
+                 if sum(everyone.values()) > sum(recent.values()) else []},
+        "counts": counts, "voiced": voiced, "ids": ids,
+        "present": set(n_eps),          # those with their own episodes, not only heard in others'
+    }
+
+
+def _precompress(root: Path) -> None:
+    """A .gz next to every JSON file, for the server to send as it is (Caddy: `precompressed gzip`) rather than
+    compress megabytes of transcript on every request. mtime 0: the same JSON gives the same bytes."""
+    for f in root.rglob("*.json"):
+        with open(f.with_name(f.name + ".gz"), "wb") as raw, \
+                gzip.GzipFile(fileobj=raw, mode="wb", compresslevel=9, mtime=0, filename="") as z:
+            z.write(f.read_bytes())
 
 
 def build(conn, cfg: Config, out: Path, log=print) -> dict:
-    """Write the site. One collection at a time, and within it one hermit at a time, so memory stays bounded
-    however many seasons there are: each collection gets its own folder under data/."""
+    """Write the site. One collection at a time, each into its own folder under data/, so memory stays bounded
+    however many seasons there are. The data is written beside the live copy and swapped in at the end: a
+    visitor (or a push) never sees half of it, and a renamed hermit or season leaves no stale files."""
     finder = MentionFinder(cfg.hermits)
     hermits = {h.slug: h for h in cfg.hermits}
-    colls = {c.name: c for c in cfg.collections}
-    shutil.rmtree(out / "data", ignore_errors=True)     # a renamed hermit or season leaves no stale files
+    tmp, old = out / ".data-new", out / ".data-old"
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir(parents=True)
     (out / "avatars").mkdir(parents=True, exist_ok=True)
     lexicon = {g: [text.phrase_tokens(t) for t in terms] for g, terms in text.LEXICON.items()}
-    seasons, week, counts = [], {}, defaultdict(lambda: defaultdict(Counter))   # counts: season -> slug -> source
-    voiced = defaultdict(Counter)   # season -> {'split': episodes split by voice, 'all': episodes}
+    seasons, week, counts, voiced = [], {}, {}, {}
     present, total = set(), set()
 
     for coll in cfg.collections:
-        dates = [d for d in db.upload_dates(conn, coll.name) if coll.wants("", d)]
-        start = week_start(dates)
-        if not start:
+        r = _season(conn, cfg, coll, tmp / coll.slug, finder, hermits, lexicon, log)
+        if not r:
             continue        # no episodes yet: the season stays out of the picker
-        log(f"{coll.name}: analysing {len(dates)} transcribed videos")
-        cast = [h for h in cfg.hermits if coll.includes(h)]
-        fixes = {wrong: right for h in cast for wrong, right in h.respell.items()}
-        respell = text.respeller(fixes, [e for h in cast for e in h.exclude])
-        base = out / "data" / coll.slug
-        for d in ("words", "transcripts", "episodes"):
-            (base / d).mkdir(parents=True, exist_ok=True)
-        words, bigrams, trigrams = defaultdict(Counter), defaultdict(Counter), defaultdict(Counter)   # slug -> counts
-        totals, spread, n_eps = Counter(), defaultdict(Counter), Counter()
-        recent = Counter()                                     # words in the season's last week
-        rows = []
-
-        def finish(slug, transcripts, episodes, ep_words):
-            """A hermit's videos are done: their standout words per episode, then their files."""
-            season = words[slug]
-            for vid, ep in episodes.items():
-                freq, n = ep_words[vid]
-                ep["x"] = _distinctive(freq, season, top=15, min_count=4, n_target=n) \
-                    if sum(season.values()) > n else []
-            (base / "transcripts" / f"{slug}.json").write_text(json.dumps(transcripts, separators=(",", ":")))
-            (base / "episodes" / f"{slug}.json").write_text(json.dumps(episodes, separators=(",", ":")))
-
-        slug = None
-        transcripts, episodes, ep_words = {}, {}, {}
-        for v in db.analysable(conn, coll.name):
-            if not coll.wants("", v["upload_date"]):     # dates are only known once details are fetched
-                continue
-            if v["hermit"] != slug:
-                if slug:
-                    finish(slug, transcripts, episodes, ep_words)
-                slug, transcripts, episodes, ep_words = v["hermit"], {}, {}, {}
-            v["collections"] = [c for c in v["collections"] if c in colls and colls[c].wants("", v["upload_date"])]
-            said, guests, air, segments = split_speakers(v, slug, hermits)
-            said, guests = respell(said), {g: respell(t) for g, t in guests.items()}
-            segments = [{**s, "text": respell(s["text"])} for s in segments]
-            raw = text.clean(said)
-            toks = text.tokenize(raw)
-            grams = text.ngram_index(toks, 3)
-            lex = {}
-            for g, terms in lexicon.items():
-                found = {" ".join(t): grams[t] for t in terms if grams[t]}
-                if found:
-                    lex[g] = found
-            spoken = finder.count(toks, skip=slug)
-            title_mentions = sorted(set(finder.count(text.tokenize(v["title"] or ""), skip=slug)))
-
-            uni = Counter(w for w in toks if text.interesting(w))
-            bi = Counter({" ".join(g): c for g, c in grams.items()
-                          if len(g) == 2 and text.interesting(g[0]) and text.interesting(g[1])})
-            tri = Counter({" ".join(g): c for g, c in grams.items()
-                           if len(g) == 3 and text.interesting(g[0]) and text.interesting(g[2])})
-            words[slug].update(uni)
-            bigrams[slug].update(bi)
-            trigrams[slug].update(tri)
-            totals[slug] += len(toks)
-            spread[slug].update(bi.keys())
-            spread[slug].update(tri.keys())
-            n_eps[slug] += 1
-            if (v["upload_date"] or "") >= start:
-                recent.update(uni)
-            ep_words[v["id"]] = (Counter({w: c for w, c in uni.items() if c >= 4}), sum(uni.values()))
-            # Other Hermits heard in the episode: their words and phrases count as theirs, and so do the names they say.
-            heard = {}
-            for g, gsaid in guests.items():
-                gt = text.tokenize(text.clean(gsaid))
-                gg = text.ngram_index(gt, 3)
-                gbi = Counter({" ".join(k): c for k, c in gg.items()
-                               if len(k) == 2 and text.interesting(k[0]) and text.interesting(k[1])})
-                gtri = Counter({" ".join(k): c for k, c in gg.items()
-                                if len(k) == 3 and text.interesting(k[0]) and text.interesting(k[2])})
-                words[g].update(w for w in gt if text.interesting(w))
-                bigrams[g].update(gbi)
-                trigrams[g].update(gtri)
-                totals[g] += len(gt)
-                spread[g].update(gbi.keys())
-                spread[g].update(gtri.keys())
-                heard[g] = {"w": len(gt), "m": dict(finder.count(gt, skip=g))}
-
-            transcripts[v["id"]] = _chunks(segments, slug if air is not None else None)
-            episodes[v["id"]] = {"mt": mention_times(finder, segments, slug)}
-            counts[coll.name][slug][v["source"]] += 1
-            voiced[coll.name]["all"] += 1
-            voiced[coll.name]["split"] += air is not None
-            total.add(v["id"])
-            dur = v["duration"] or 0
-            # Pace is the owner's words over the time others weren't talking.
-            own_secs = max(dur - sum(t for g, t in (air or {}).items() if g in guests), dur / 5)
-            sw, cv = conversations(segments, hermits) if air is not None else ({}, {})
-            rows.append({
-                "id": v["id"], "h": slug, "c": v["collections"], "t": v["title"], "d": _date(v["upload_date"]),
-                "ts": v["timestamp"], "dur": round(dur), "v": v["view_count"], "l": v["like_count"],
-                "cm": v["comment_count"], "ep": episode_number(v["title"]), "src": v["source"], "a": v["added_at"],
-                "w": len(toks), "u": len(set(toks)), "r": text.mattr(toks),
-                "wpm": round(len(toks) / (own_secs / 60), 1) if dur else None,
-                "laugh": text.laughs(raw), "music": text.music_cues(text.clean(v["text"])),
-                "m": dict(spoken), "tm": title_mentions, "lex": lex,
-                "open": " ".join(toks[:14]), "close": " ".join(toks[-14:]),
-                **({"sp": {k: round(t) for k, t in air.items()}, "g": heard, "sw": sw, "cv": cv} if air is not None else {}),
-            })
-        if slug:
-            finish(slug, transcripts, episodes, ep_words)
-        del transcripts, episodes, ep_words
-
-        everyone, everyone_b, everyone_t = Counter(), Counter(), Counter()
-        for s in words:
-            everyone.update(words[s])
-            everyone_b.update(bigrams[s])
-            everyone_t.update(trigrams[s])
-        for s in words:
-            own = {t for a in hermits[s].aliases for t in text.phrase_tokens(a)}
-            others = sum(everyone.values()) > sum(words[s].values())
-            doc = {coll.name: {
-                "n": totals[s],
-                "w": words[s].most_common(TOP_WORDS),
-                "b": bigrams[s].most_common(TOP_BIGRAMS),
-                "t": trigrams[s].most_common(TOP_TRIGRAMS),
-                "x": [x for x in _distinctive(words[s], everyone, top=60) if x[0] not in own][:40] if others else [],
-                "p": catchphrases(bigrams[s], trigrams[s], everyone_b, everyone_t, own, spread[s], n_eps[s])
-                if others else [],
-            }}
-            (base / "words" / f"{s}.json").write_text(json.dumps(doc, separators=(",", ":")))
-        present.update(n_eps)          # their own episodes, not only heard in others'
-        (base / "videos.json").write_text(json.dumps(rows, separators=(",", ":")))
-        seasons.append({"name": coll.name, "slug": coll.slug, "series": coll.series,
-                        **({"respell": fixes} if fixes else {})})
-        week[coll.name] = {"from": _date(start), "to": _date(max(dates)),
-                           "words": [x for x in _distinctive(recent, everyone, top=15, min_count=10) if x[1] > 0]
-                           if sum(everyone.values()) > sum(recent.values()) else []}
+        seasons.append(r["season"])
+        week[coll.name] = r["week"]
+        counts[coll.name] = r["counts"]      # season -> hermit -> transcript source -> episodes in the stats
+        voiced[coll.name] = r["voiced"]
+        present |= r["present"]
+        total |= r["ids"]
 
     avatars = {r["hermit"]: r["avatar_url"] for r in conn.execute("SELECT hermit, avatar_url FROM channels")}
     roster = []
@@ -437,24 +497,37 @@ def build(conn, cfg: Config, out: Path, log=print) -> dict:
         roster.append({"slug": h.slug, "name": h.name, "short": h.short, "url": h.url, "present": h.slug in present, "hermit": h.hermit,
                        "avatar": f"avatars/{h.slug}.jpg" if has_avatar else None})
 
+    split = {c: n for c, n in voiced.items() if n["split"]}      # seasons split by voice
     meta = {
         "generated": int(time.time()),
         "site": cfg.site_url,
         "collections": [s["name"] for s in seasons],
         "seasons": seasons,
-        "teams": {c.name: teams(c, hermits, present) for c in cfg.collections if teams(c, hermits, present)},
+        "teams": {c.name: t for c in cfg.collections if (t := teams(c, hermits, present))},
         "hermits": roster,
         "lexicon": text.LEXICON,
         "week": week,
+        "voices": [s["name"] for s in seasons if s["name"] in split],
     }
-    (out / "data" / "meta.json").write_text(json.dumps(meta, separators=(",", ":")))
+    _dump(tmp / "meta.json", meta)
     st = status(conn, cfg)
-    st["counts"] = counts          # season -> hermit -> transcript source -> episodes in the stats
-    st["voices"] = {c: n for c, n in voiced.items() if n["split"]}   # seasons split by voice
-    (out / "data" / "status.json").write_text(json.dumps(st, separators=(",", ":")))
+    st["counts"] = counts
+    st["voices"] = split
+    _dump(tmp / "status.json", st)
+    _precompress(tmp)
+
+    data = out / "data"
+    shutil.rmtree(old, ignore_errors=True)
+    if data.exists():
+        data.rename(old)
+    tmp.rename(data)
+    shutil.rmtree(old, ignore_errors=True)
 
     for f in WEB.iterdir():
         if f.is_file():
             shutil.copy2(f, out / f.name)
+    for f in out.iterdir():          # a page file since renamed or removed in web/
+        if f.is_file() and not f.name.startswith(".") and not (WEB / f.name).is_file():
+            f.unlink()
     size = sum(f.stat().st_size for f in out.rglob("*") if f.is_file())
     return {"videos": len(total), "hermits": len(present), "bytes": size}

@@ -93,14 +93,6 @@ def phrase_tokens(phrase: str) -> tuple[str, ...]:
     return tuple(tokenize(phrase))
 
 
-def count_phrase(tokens: list[str], phrase: tuple[str, ...]) -> int:
-    n = len(phrase)
-    if not n:
-        return 0
-    first = phrase[0]
-    return sum(1 for i in range(len(tokens) - n + 1) if tokens[i] == first and tuple(tokens[i:i + n]) == phrase)
-
-
 def ngram_index(tokens: list[str], max_n: int = 3) -> Counter:
     """Counts of every 1..max_n-gram, keyed by tuple. One pass makes all phrase lookups O(1)."""
     c = Counter()

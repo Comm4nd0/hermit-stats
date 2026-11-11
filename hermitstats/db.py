@@ -64,6 +64,9 @@ CREATE TABLE IF NOT EXISTS kv (
     key   TEXT PRIMARY KEY,
     value TEXT
 );
+-- Both are joined on constantly, and neither is the leading column of a key.
+CREATE INDEX IF NOT EXISTS collection_videos_video ON collection_videos (video_id);
+CREATE INDEX IF NOT EXISTS videos_channel ON videos (channel);
 """
 
 # Columns added after the first release: (table, column, type). connect() adds any that are missing.
@@ -131,6 +134,11 @@ def has_transcript(conn, video_id: str) -> bool:
     return conn.execute("SELECT 1 FROM transcripts WHERE video_id = ?", (video_id,)).fetchone() is not None
 
 
+def transcribed(conn) -> set[str]:
+    """Ids of every video with a transcript."""
+    return {r[0] for r in conn.execute("SELECT video_id FROM transcripts")}
+
+
 def save_transcript(conn, video_id: str, source: str, language: str | None, segments: list[dict]) -> None:
     text = " ".join(s["text"].strip() for s in segments if s["text"].strip())
     conn.execute(
@@ -175,14 +183,6 @@ def pending(conn, collection: str | None = None) -> list[sqlite3.Row]:
         sql += " AND cv.collection = ?"
         args.append(collection)
     return conn.execute(sql + " ORDER BY v.upload_date DESC", args).fetchall()
-
-
-def untried(conn, collection: str) -> int:
-    """Collection videos never fetched yet: no transcript and no error from an attempt."""
-    return conn.execute(
-        """SELECT COUNT(*) FROM collection_videos cv JOIN videos v ON v.id = cv.video_id
-           LEFT JOIN transcripts t ON t.video_id = v.id
-           WHERE cv.collection = ? AND t.video_id IS NULL AND v.error IS NULL""", (collection,)).fetchone()[0]
 
 
 def analysable(conn, collection: str):

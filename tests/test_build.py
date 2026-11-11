@@ -127,12 +127,16 @@ def test_week_start():
 
 
 def test_reason_never_shows_raw_errors():
-    assert build.reason(None, None) == "Queued for the next run"
-    assert build.reason("whisper-wait", 1) == "Waiting for Whisper"
-    assert build.reason("ERROR: [youtube] x: Sign in to confirm you're not a bot", 1) == "YouTube bot check"
-    assert build.reason("ERROR: Premieres in 3 hours", 1) == "Premiere not started"
-    assert build.reason("ERROR: Join this channel to get access to members-only content", 1) == "Members-only"
-    assert build.reason("ffmpeg failed on /home/hermit/cache/x.m4a", 1) == "Fetch failed"
+    assert build.reason(None) == "Queued for the next run"
+    assert build.reason("whisper-wait") == "Waiting for Whisper"
+    assert build.reason("ERROR: [youtube] x: Sign in to confirm you're not a bot") == "YouTube bot check"
+    assert build.reason("ERROR: Premieres in 3 hours") == "Premiere not started"
+    assert build.reason("ERROR: Join this channel to get access to members-only content") == "Members-only"
+    assert build.reason("ffmpeg failed on /home/hermit/cache/x.m4a") == "Fetch failed"
+    assert build.reason("HTTP Error 429: Too Many Requests") == "YouTube rate limit"
+    assert build.reason("ERROR: [youtube] x: Private video. Sign in if you've been granted access") in build.GONE
+    assert build.reason("ERROR: [youtube] x: Video unavailable. This video has been removed by the uploader") in build.GONE
+    assert build.reason("ERROR: [youtube] x: This live event will begin in a few moments.") not in build.GONE
 
 
 # ---------------------------------------------------------------- database
@@ -203,7 +207,7 @@ def test_build_writes_every_data_file(tmp_path):
     eps = json.loads((season / "episodes" / "grian.json").read_text())
     assert eps["g0"]["mt"][:3] == [[20, "mumbo-jumbo"]] * 3
 
-    words = json.loads((season / "words" / "mumbo-jumbo.json").read_text())["Season 11"]
+    words = json.loads((season / "words" / "mumbo-jumbo.json").read_text())
     assert "redstone" in [w for w, *_ in words["x"]]
     assert isinstance(words["p"], list)    # too little speech here for any phrase to clear min_z
 
@@ -212,6 +216,56 @@ def test_build_writes_every_data_file(tmp_path):
     assert [(w["id"], w["why"]) for w in status["waiting"]] == [("late", "Waiting for Whisper")]
     assert status["counts"] == {"Season 11": {"grian": {"auto-captions": 4}, "mumbo-jumbo": {"auto-captions": 4}}}
     assert (out / "index.html").exists() and (out / "app.js").exists()
+
+    # every data file has a .gz beside it for the server to send as it is
+    import gzip
+    for f in (out / "data").rglob("*.json"):
+        assert gzip.decompress(f.with_name(f.name + ".gz").read_bytes()) == f.read_bytes()
+    assert meta["voices"] == []                       # no season here is split by voice
+    assert not (out / ".data-new").exists() and not (out / ".data-old").exists()
+
+
+def test_a_rebuild_swaps_the_data_in_whole_and_clears_what_is_gone(tmp_path):
+    cfg = Config([Collection("Season 11", re.compile("x"), None)], HERMITS[2:3], None, None)
+    conn = db.connect(tmp_path / "t.db")
+    db.upsert_channel(conn, "UCg", "grian", "Grian", HERMITS[2].url, None)
+    _video(conn, "g1", "UCg", "Hermitcraft 11 Ep 1", "20261001", ["hello there"] * 5)
+    conn.commit()
+    out = tmp_path / "site"
+    (out / "data" / "season-99").mkdir(parents=True)       # a season since renamed
+    (out / "data" / "season-99" / "videos.json").write_text("[]")
+    (out / "old-page.js").write_text("// a page file since removed from web/")
+    (out / ".data-new").mkdir()                             # a build that was killed halfway
+    (out / ".data-new" / "junk.json").write_text("{")
+    build.build(conn, cfg, out, log=lambda *a: None)
+    assert sorted(p.name for p in (out / "data").iterdir() if p.is_dir()) == ["season-11"]
+    assert not (out / "old-page.js").exists() and not (out / ".data-new").exists()
+    assert not list((out / "data").rglob("junk.json*"))
+
+
+def test_an_avatar_is_fetched_again_once_it_is_old_and_kept_when_that_fails(tmp_path, monkeypatch):
+    import io
+    import os
+    import urllib.request
+    dest = tmp_path / "grian.jpg"
+    fetched = []
+
+    def urlopen(url, timeout):
+        fetched.append(url)
+        return io.BytesIO(b"new")
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    assert build._avatar("https://yt3.example/a=s900-c", dest) and dest.read_bytes() == b"new"
+    assert fetched == ["https://yt3.example/a=s176-c"]
+    assert build._avatar("https://yt3.example/a=s900-c", dest) and len(fetched) == 1      # fresh: left alone
+    old = dest.stat().st_mtime - (build.AVATAR_DAYS + 1) * 86400
+    os.utime(dest, (old, old))
+    dest.write_bytes(b"old"); os.utime(dest, (old, old))
+    monkeypatch.setattr(urllib.request, "urlopen", lambda url, timeout: (_ for _ in ()).throw(OSError("offline")))
+    assert build._avatar("https://yt3.example/a=s900-c", dest) and dest.read_bytes() == b"old"   # kept
+    assert not dest.with_suffix(".part").exists()
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    assert build._avatar("https://yt3.example/a=s900-c", dest) and dest.read_bytes() == b"new"
+    assert not build._avatar(None, tmp_path / "nobody.jpg")
 
 
 def test_discovery_never_holds_a_write_across_youtube_requests(tmp_path, monkeypatch):
@@ -295,7 +349,7 @@ def test_a_name_is_respelled_only_in_seasons_its_owner_is_in(tmp_path):
     assert "martin" in (data / "season-11" / "transcripts" / "grian.json").read_text()
     life = (data / "nice-life" / "transcripts" / "grian.json").read_text()
     assert "hey martyn" in life and "martin" not in life
-    words = json.loads((data / "nice-life" / "words" / "grian.json").read_text())["Nice Life"]
+    words = json.loads((data / "nice-life" / "words" / "grian.json").read_text())
     assert ["martyn", 5] in words["w"]
     assert json.loads((data / "nice-life" / "videos.json").read_text())[0]["m"] == {"inthelittlewood": 5}
     seasons = json.loads((data / "meta.json").read_text())["seasons"]
@@ -362,6 +416,95 @@ def test_sync_stops_when_its_hours_are_up_so_the_site_still_gets_built(tmp_path,
     assert cli.main(["--db", str(tmp_path / "t.db"), "--config", str(toml), "sync", "--no-discover",
                      "--no-refresh", "--whisper", "never", "--hours", "1e-9"]) == 0
     assert not db.has_transcript(conn, "v0")
+
+
+def _sync(tmp_path, *extra):
+    from hermitstats import cli
+    toml = Path(__file__).parent.parent / "hermits.toml"
+    return cli.main(["--db", str(tmp_path / "t.db"), "--config", str(toml), "sync", "--no-discover", "--no-refresh",
+                     "--whisper", "never", "--pause", "0", "0", *extra])
+
+
+def test_private_videos_rest_a_week_between_tries_and_are_not_failures(tmp_path, monkeypatch):
+    from hermitstats import cli, youtube
+    conn = db.connect(tmp_path / "t.db")
+    db.upsert_channel(conn, "UCg", "grian", "Grian", "@Grian", None)
+    for vid in ("gone", "fine", "broken"):
+        db.upsert_video(conn, "UCg", {"id": vid, "title": "Hermitcraft 11: Episode 1", "upload_date": "20260101"})
+        db.add_to_collection(conn, "Season 11", vid, "title")
+    conn.commit()
+    asked = []
+
+    def details(vid, cookies):
+        asked.append(vid)
+        if vid == "gone":
+            raise RuntimeError("ERROR: [youtube] gone: Private video. Sign in if you've been granted access")
+        if vid == "broken":
+            raise RuntimeError("ERROR: something else went wrong")
+        return {"id": vid, "title": "Hermitcraft 11: Episode 1", "upload_date": "20260101", "duration": 600,
+                "details_at": 1}, {}
+    monkeypatch.setattr(youtube, "fetch_details", details)
+    monkeypatch.setattr(cli, "from_captions", lambda *a, **k: ("auto-captions", "en", [{"start": 0, "end": 1, "text": "hi"}]))
+
+    assert _sync(tmp_path) == 0
+    run = db.get_kv(conn, "last_sync")
+    assert sorted(asked) == ["broken", "fine", "gone"]
+    assert (run["todo"], run["processed"], run["transcribed"], run["failed"], run["gone"]) == (3, 1, 1, 1, 1)
+
+    asked.clear()                       # the next night: the private one rests, the other failure is tried again
+    assert _sync(tmp_path) == 0
+    run = db.get_kv(conn, "last_sync")
+    assert asked == ["broken"] and (run["todo"], run["failed"], run["gone"]) == (1, 1, 0)
+
+    asked.clear()                       # a week on (or when asked to), it's tried again
+    conn.execute("UPDATE videos SET error_at = error_at - 8 * 86400 WHERE id = 'gone'")
+    conn.commit()
+    assert _sync(tmp_path) == 0 and sorted(asked) == ["broken", "gone"]
+    asked.clear()
+    assert _sync(tmp_path, "--retry-gone") == 0 and sorted(asked) == ["broken", "gone"]
+
+
+def test_sync_keeps_only_a_few_fetches_ahead_of_the_saving(tmp_path, monkeypatch):
+    import threading
+    from hermitstats import cli, youtube
+    conn = db.connect(tmp_path / "t.db")
+    db.upsert_channel(conn, "UCg", "grian", "Grian", "@Grian", None)
+    for i in range(12):
+        db.upsert_video(conn, "UCg", {"id": f"v{i}", "title": "Hermitcraft 11: Episode 1", "upload_date": "20260101"})
+        db.add_to_collection(conn, "Season 11", f"v{i}", "title")
+    conn.commit()
+    lock, fetched, saved, ahead = threading.Lock(), [0], [0], [0]
+
+    def details(vid, cookies):
+        with lock:
+            fetched[0] += 1
+            ahead[0] = max(ahead[0], fetched[0] - saved[0])
+        return {"id": vid, "title": "t", "upload_date": "20260101", "duration": 600}, {}
+
+    def save(conn, vid, *a):
+        import time
+        time.sleep(0.02)                # saving (or Whisper) is the slow part
+        with lock:
+            saved[0] += 1
+        real_save(conn, vid, *a)
+    real_save = db.save_transcript
+    monkeypatch.setattr(youtube, "fetch_details", details)
+    monkeypatch.setattr(cli, "from_captions", lambda *a, **k: ("auto-captions", "en", [{"start": 0, "end": 1, "text": "hi"}]))
+    monkeypatch.setattr(db, "save_transcript", save)
+    assert _sync(tmp_path, "--workers", "2") == 0
+    assert saved[0] == 12 and all(db.has_transcript(conn, f"v{i}") for i in range(12))
+    assert ahead[0] <= 2 + 2 + 1        # workers + 2 in hand, plus the one being saved
+
+
+def test_only_one_build_or_push_of_a_site_at_a_time(tmp_path):
+    import fcntl
+    from hermitstats import cli
+    out = tmp_path / "site"
+    with cli._site_lock(out):
+        with open(tmp_path / ".site.lock") as f, pytest.raises(BlockingIOError):
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with open(tmp_path / ".site.lock") as f:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)      # released
 
 
 def test_an_ended_season_is_swept_once_for_episodes_left_out_of_the_playlist(tmp_path, monkeypatch):
@@ -441,7 +584,7 @@ def test_side_series_stay_out_even_from_a_season_playlist(tmp_path, monkeypatch)
     monkeypatch.setattr(youtube, "list_uploads", lambda *a, **k: [])
     cfg = config.load(Path(__file__).parent.parent / "hermits.toml")
     iskall = cfg.hermit("Iskall85")
-    cfg.collections = [cfg.collection("Season 9")]
+    cfg.collections = [c for c in cfg.collections if c.name == "Season 9"]
     cfg.collections[0].members = [iskall.slug]
     cli._discover(conn, cfg, iskall, None)
     assert sorted(r[0] for r in conn.execute("SELECT video_id FROM collection_videos")) == [
@@ -466,7 +609,7 @@ def test_streams_stay_out_even_from_a_season_playlist(tmp_path, monkeypatch):
     monkeypatch.setattr(youtube, "not_episode_ids", lambda *a, **k: {"Hermitcraft 7: Concrete Marathon", "old-vod"})
     cfg = config.load(Path(__file__).parent.parent / "hermits.toml")
     xb = cfg.hermit("xBCrafted")
-    cfg.collections = [cfg.collection("Season 7")]
+    cfg.collections = [c for c in cfg.collections if c.name == "Season 7"]
     cli._discover(conn, cfg, xb, None)
     assert sorted(r[0] for r in conn.execute("SELECT video_id FROM collection_videos")) == [
         "HermitCraft 5 StreamCast | FOR THE HORDE! | #1", "Hermitcraft 7: Tree farm", "I Live in Half of a House! :: Hermitcraft 7"]
@@ -545,9 +688,12 @@ def test_other_hermits_heard_in_an_episode_get_their_own_words_and_mentions(tmp_
     assert g1["g"] == {"mumbo-jumbo": {"w": 5, "m": {"grian": 1}}}
     assert g1["sp"] == {"grian": 300, "mumbo-jumbo": 60, "?": 5}
     assert "sp" not in videos["m1"] and videos["m1"]["w"] == 25           # no voice data: as before
-    mumbo = json.loads((season / "words" / "mumbo-jumbo.json").read_text())["Season 11"]
+    # pace is over the time others weren't talking: 600 s less Mumbo's 60 (the page sums "os" the same way)
+    assert g1["os"] == 540 and g1["wpm"] == round(5 / (540 / 60), 1) and "os" not in videos["m1"]
+    assert json.loads((out / "data" / "meta.json").read_text())["voices"] == ["Season 11"]
+    mumbo = json.loads((season / "words" / "mumbo-jumbo.json").read_text())
     assert mumbo["n"] == 25 + 5 and dict(mumbo["w"])["redstone"] == 11
-    grian = json.loads((season / "words" / "grian.json").read_text())["Season 11"]
+    grian = json.loads((season / "words" / "grian.json").read_text())
     assert "merch" not in dict(grian["w"])
     chunks = json.loads((season / "transcripts" / "grian.json").read_text())["g1"]
     assert chunks == [[0, "concrete concrete mumbo come here"], [10, "grian look at this redstone", "mumbo-jumbo"],
@@ -614,3 +760,27 @@ def test_an_episode_in_a_voice_nobody_has_is_left_unsplit():
     assert speakers.stranger(dub, prints, speakers.label(dub, prints, "etho"), "etho")
     interview = np.concatenate([dub[:250], near[:50]])            # a guest from outside, the owner asking
     assert not speakers.stranger(interview, prints, speakers.label(interview, prints, "etho"), "etho")
+
+
+def test_voiceprints_need_enough_of_someones_own_windows():
+    import numpy as np
+    from hermitstats import speakers
+    a, b = np.eye(2)
+    prints = speakers.voiceprints({"grian": [np.tile(a, (150, 1)), np.tile(a, (60, 1))], "etho": [np.tile(b, (199, 1))]})
+    assert list(prints) == ["grian"] and prints["grian"] @ a > 0.99       # 199 windows is too few to go on
+
+
+def test_speaker_edges_no_windows_no_words_no_voiceprints():
+    import numpy as np
+    from hermitstats import speakers
+    none = np.zeros((0, 2))
+    assert speakers.label(np.zeros((0, 3)), {"grian": np.eye(3)[0]}, "grian") == []
+    assert speakers.label(np.eye(3), {}, "grian") == [None] * 3              # nobody to match: all unknown
+    assert speakers.attribute([], none, [], "grian") == []
+    # captions but no speech found in the audio: one run, the owner's
+    assert speakers.attribute([[1, "hi"], [2, "there"]], none, [], "grian") == [[1, 2, "grian", "hi there"]]
+    assert speakers.airtime(none, []) == {}
+    # in their own episode a close call goes to the owner
+    a, b = np.eye(2)
+    mid = (a + b) / np.linalg.norm(a + b)
+    assert set(speakers.label(np.tile(mid, (5, 1)), {"grian": a, "etho": b}, "etho")) == {"etho"}
