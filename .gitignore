@@ -9,3 +9,6 @@ logs/
 cookies.txt
 deploy/hermit-stats.env
 deploy/voices.env
+
+node_modules/
+.*.lock

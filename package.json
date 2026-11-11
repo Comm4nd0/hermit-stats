@@ -1,0 +1,13 @@
+{
+  "name": "hermit-stats-web",
+  "private": true,
+  "type": "module",
+  "description": "Lint and tests for the page in web/ (the site itself has no build step).",
+  "scripts": {
+    "lint": "eslint web tests/js",
+    "test": "node --test tests/js/"
+  },
+  "devDependencies": {
+    "eslint": "^10.14.0"
+  }
+}
