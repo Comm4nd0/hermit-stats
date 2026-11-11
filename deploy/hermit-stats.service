@@ -13,6 +13,7 @@ WorkingDirectory=@REPO@
 # Extra flags for this machine, e.g. HERMIT_STATS_ARGS=--cookies cookies.txt --whisper-limit 3
 EnvironmentFile=-@REPO@/deploy/hermit-stats.env
 Environment=PATH=@UVDIR@:/usr/local/bin:/usr/bin:/bin
+ExecStartPre=-@REPO@/deploy/rotate-log.sh @REPO@/logs/update.log
 # Install what uv.lock says, then take the newest yt-dlp: YouTube breaks old versions every few weeks.
 ExecStartPre=@UV@ sync --frozen --quiet
 ExecStartPre=-@UV@ pip install --quiet --upgrade yt-dlp[default]

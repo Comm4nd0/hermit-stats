@@ -8,6 +8,7 @@ Wants=network-online.target
 Type=oneshot
 WorkingDirectory=@REPO@
 Environment=PATH=@UVDIR@:/usr/local/bin:/usr/bin:/bin
+ExecStartPre=-@REPO@/deploy/rotate-log.sh @REPO@/logs/voices.log
 ExecStartPre=@UV@ sync --frozen --quiet
 ExecStartPre=-@UV@ pip install --quiet --upgrade yt-dlp[default]
 # The lock keeps it off the database while a `voices` run started by hand is using it.

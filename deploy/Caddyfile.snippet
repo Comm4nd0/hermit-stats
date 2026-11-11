@@ -1,11 +1,15 @@
 # Appended to /root/caddy/Caddyfile on Luma001 (Caddy mounts /root/caddy/static at /srv/static).
 hermit-stats.com {
     root * /srv/static/hermit-stats
+    # The build writes a .gz beside every data file (megabytes of JSON): those are sent as they are, and only the
+    # page itself is compressed on the way out.
     encode zstd gzip
     @revalidate not path /avatars/*
     header @revalidate Cache-Control "no-cache"
     header /avatars/* Cache-Control "public, max-age=604800"
-    file_server
+    file_server {
+        precompressed gzip
+    }
 }
 www.hermit-stats.com {
     redir https://hermit-stats.com{uri} permanent

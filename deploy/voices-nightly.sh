@@ -13,7 +13,9 @@ cd "$repo"
 remote() { ssh -o BatchMode=yes "$PROXMOX" "pct exec $CT -- su - hermit -c \"cd hermit-stats && $1\""; }
 echo "== $(date '+%F %T') voices"
 
-# Don't take a copy halfway through the build box's own nightly run.
+# Don't take a copy halfway through the build box's own nightly run. (If it's still going after two hours, carry
+# on: the copy is a consistent snapshot either way, and `build` and `push` wait for each other's lock, so the two
+# runs can't publish a half-built site.)
 for _ in $(seq 24); do
     remote "pgrep -u hermit -f 'hermit-stats [u]pdate' >/dev/null" || break
     echo "build box is mid-update; waiting"
@@ -43,7 +45,8 @@ IFS=$old_ifs
   echo "COMMIT;"; } | gzip > logs/speech.sql.gz
 scp -q logs/speech.sql.gz "$PROXMOX:/tmp/speech.sql.gz"
 ssh "$PROXMOX" "pct push $CT /tmp/speech.sql.gz /tmp/speech.sql.gz && rm /tmp/speech.sql.gz && pct exec $CT -- chmod 644 /tmp/speech.sql.gz"
-remote "zcat /tmp/speech.sql.gz | sqlite3 hermit-stats.db"
+# .timeout: wait for a sync that's mid-write rather than fail with "database is locked".
+remote "zcat /tmp/speech.sql.gz | sqlite3 -cmd '.timeout 120000' hermit-stats.db"
 ssh "$PROXMOX" "pct exec $CT -- rm /tmp/speech.sql.gz"
 remote "uv run hermit-stats build && uv run hermit-stats push"
 echo "== $(date '+%F %T') done"
