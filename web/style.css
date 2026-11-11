@@ -161,6 +161,8 @@ main.loading .card { opacity: 0.55; transition: opacity 0.15s; }
 table { border-collapse: collapse; width: 100%; font-size: 13px; }
 th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--grid); vertical-align: top; }
 th { position: sticky; top: var(--bar-h, 0px); z-index: 1; white-space: nowrap; background: var(--surface); color: var(--ink-2); font-weight: 600; cursor: pointer; user-select: none; }
+th button { all: unset; cursor: pointer; }      /* the sort button looks like the heading it is */
+th button:focus-visible, .tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
 td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
 tr:hover td { background: var(--wash); }
 td.nowrap { white-space: nowrap; }
@@ -240,6 +242,8 @@ body.page-status .filters { display: none; }
 .health { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; padding: 12px 14px; margin-bottom: 16px;
   border: 1px solid var(--ring); border-left: 4px solid var(--s3); border-radius: 10px; background: var(--surface); }
 .health.warn { border-left-color: var(--s2); }
+.health[hidden] { display: none; }
+#load-error { align-items: center; }
 .back { display: inline-block; margin-bottom: 12px; font-size: 14px; }
 
 .hovercard { font-size: 13px; line-height: 1.4; }
@@ -259,6 +263,7 @@ footer .kofi { margin-top: 12px; }
   .tabs { scrollbar-width: none; }
   .tabs button { min-height: 44px; }
   .card .tools button, .card .tools select { min-height: 32px; padding: 4px 10px; }
+  .sig .w, .phrases .w { padding: 5px 10px; }      /* word chips are links: big enough for a thumb */
   .tablewrap { overflow-x: auto; }
   th { position: static; }      /* a sideways-scrolling table can't keep its header stuck to the page */
   .tabs::-webkit-scrollbar { display: none; }

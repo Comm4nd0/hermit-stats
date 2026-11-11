@@ -7,11 +7,33 @@
 <meta name="description" content="Word, speech and interaction statistics from every Hermitcraft episode: who says what, how often, and who talks about whom.">
 <meta property="og:title" content="Hermit Stats">
 <meta property="og:description" content="Who says what on Hermitcraft, and who talks about whom — from every episode's transcript.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://hermit-stats.com/">
+<meta property="og:image" content="https://hermit-stats.com/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Hermit Stats: who says what on Hermitcraft, and who talks about whom.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://hermit-stats.com/">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%232a78d6'/%3E%3Crect x='3' y='9' width='2' height='4' fill='%23fff'/%3E%3Crect x='7' y='5' width='2' height='8' fill='%23fff'/%3E%3Crect x='11' y='7' width='2' height='6' fill='%23fff'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
-<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js" defer></script>
-<script src="https://cdn.jsdelivr.net/npm/echarts-wordcloud@2.1.0/dist/echarts-wordcloud.min.js" defer></script>
-<script src="app.js" defer></script>
+<!-- The theme picked here before, or else the system's, set before anything is drawn (dark without scripts). -->
+<script>
+  try { document.documentElement.dataset.theme = localStorage.getItem('theme') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'); } catch (e) { /* storage blocked */ }
+</script>
+<!-- Pinned versions with their hashes: a changed file on the CDN doesn't run. -->
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js" integrity="sha384-Mx5lkUEQPM1pOJCwFtUICyX45KNojXbkWdYhkKUKsbv391mavbfoAmONbzkgYPzR" crossorigin="anonymous" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/echarts-wordcloud@2.1.0/dist/echarts-wordcloud.min.js" integrity="sha384-U1KEY0DDCF4Dq6Yx1J+EZ5Hnj8X5bMn52OAcJB8C4OiAWeU4iJhJ/Tv5KhTqu8zZ" crossorigin="anonymous" defer></script>
+<script type="module" src="app.js"></script>
+<link rel="modulepreload" href="charts.js">
+<link rel="modulepreload" href="episode.js">
+<link rel="modulepreload" href="share.js">
+<link rel="modulepreload" href="stats.js">
+<link rel="modulepreload" href="status.js">
+<link rel="modulepreload" href="store.js">
+<link rel="modulepreload" href="tabs.js">
+<link rel="modulepreload" href="text.js">
+<link rel="modulepreload" href="util.js">
 </head>
 <body>
 <header class="top">
@@ -37,25 +59,27 @@
 </div>
 
 <nav class="tabs" role="tablist" aria-label="Sections">
-  <button role="tab" data-tab="overview">Overview</button>
-  <button role="tab" data-tab="search">Search</button>
-  <button role="tab" data-tab="words">Words</button>
-  <button role="tab" data-tab="interactions">Interactions</button>
-  <button role="tab" data-tab="speech">Speech</button>
-  <button role="tab" data-tab="videos">Videos</button>
+  <button role="tab" id="tab-overview" aria-controls="panel-overview" data-tab="overview">Overview</button>
+  <button role="tab" id="tab-search" aria-controls="panel-search" data-tab="search">Search</button>
+  <button role="tab" id="tab-words" aria-controls="panel-words" data-tab="words">Words</button>
+  <button role="tab" id="tab-interactions" aria-controls="panel-interactions" data-tab="interactions">Interactions</button>
+  <button role="tab" id="tab-speech" aria-controls="panel-speech" data-tab="speech">Speech</button>
+  <button role="tab" id="tab-videos" aria-controls="panel-videos" data-tab="videos">Videos</button>
 </nav>
 </div>
 
 <main id="main">
-  <section data-panel="overview">
+  <div id="load-error" class="health warn" role="alert" hidden><b>Couldn’t load this.</b>
+    <span>Check your connection, then</span> <button type="button" class="ghost">try again</button></div>
+  <section data-panel="overview" id="panel-overview" role="tabpanel" aria-labelledby="tab-overview">
     <div id="tiles" class="tiles"></div>
     <div class="grid" id="overview-cards"></div>
   </section>
-  <section data-panel="words"><div class="grid" id="words-cards"></div></section>
-  <section data-panel="interactions"><div class="grid" id="interactions-cards"></div></section>
-  <section data-panel="speech"><div class="grid" id="speech-cards"></div></section>
-  <section data-panel="videos"><div class="grid" id="videos-cards"></div></section>
-  <section data-panel="search">
+  <section data-panel="words" id="panel-words" role="tabpanel" aria-labelledby="tab-words"><div class="grid" id="words-cards"></div></section>
+  <section data-panel="interactions" id="panel-interactions" role="tabpanel" aria-labelledby="tab-interactions"><div class="grid" id="interactions-cards"></div></section>
+  <section data-panel="speech" id="panel-speech" role="tabpanel" aria-labelledby="tab-speech"><div class="grid" id="speech-cards"></div></section>
+  <section data-panel="videos" id="panel-videos" role="tabpanel" aria-labelledby="tab-videos"><div class="grid" id="videos-cards"></div></section>
+  <section data-panel="search" id="panel-search" role="tabpanel" aria-labelledby="tab-search">
     <form id="search-form" class="search">
       <input id="search-input" type="search" placeholder="Words or phrases, comma-separated — e.g. diamonds, oh no, mumbo" autocomplete="off">
       <select id="search-where" aria-label="Where it was said" hidden>
@@ -92,8 +116,8 @@
 <footer class="muted small">
   Unofficial fan project — not affiliated with Hermitcraft or any of its members. Stats come from YouTube captions
   (auto-generated captions mishear names now and then, so counts are close, not exact). Captions don't say who's
-  speaking, so in Seasons 9, 10 and 11 each episode is split by voice: other Hermits' words count as theirs, and voices it
-  can't place count for nobody. In other seasons, everything said in an episode counts as the channel owner's.
+  speaking, <span id="voice-note">so where a season hasn't been split by voice, everything said in an episode counts
+  as the channel owner's.</span>
   <span id="updated"></span> <a href="#tab=status">Status</a> ·
   <a href="https://discord.gg/r-hermitcraft-238150947035938816" target="_blank" rel="noopener">Chat about it on the r/HermitCraft Discord</a>
   <div class="kofi">
