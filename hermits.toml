@@ -10,6 +10,12 @@
 #                 `ends` drops later uploads, like `starts` earlier ones. `series` (default "Hermitcraft") groups
 #                 collections in the season picker; other series call their people players, not Hermits.
 #
+# [series."X"]    what every collection of a series shares, so it's written once: `skip`, and `playlist` /
+#                 `video_title` patterns in which {n} stands for the collection's `number` ('9|ix'). A collection's
+#                 own `skip`, `playlist` or `video_title` wins; one without a `number` needs its own patterns.
+#
+# A key this file doesn't know (a typo) stops the run with an error rather than being ignored.
+#
 # [[hermit]]      one YouTube channel; `short` is the name used on charts. `aliases` are what other Hermits call them on camera (plus common
 #                 auto-caption mishearings); a spoken alias in someone else's video counts as a mention.
 #                 `exclude` lists phrases that contain an alias but aren't about the Hermit
@@ -40,11 +46,20 @@ streams = '\bstream|🔴|\blive\b|\*\*\*\s*(now\s+)?finished'
 target = "luma:/root/caddy/static/hermit-stats/"
 url = "https://hermit-stats.com"
 
+# Defaults for every collection of a series: `skip`, and the `playlist` / `video_title` patterns, in which {n}
+# stands for the collection's `number` ('9|ix'). A collection's own `skip`, `playlist` or `video_title` wins.
+[series.Hermitcraft]
+playlist = 'hermit\s*craft[\s:|!~\[\(\-]*(?:(?:vanilla|amplified|survival(?:\s*lp)?|(?:minecraft\s*)?server|smp)!?[\s:|!~\[\(\-]*)*(?:seasons?\s*|series\s*|s)?({n})\b'
+video_title = 'hermit\s*craft[\s:|!~\[\(\-]*(?:(?:vanilla|amplified|survival(?:\s*lp)?|(?:minecraft\s*)?server|smp)!?[\s:|!~\[\(\-]*)*(?:seasons?\s*|series\s*|s)?({n})\b'
+skip = 'stream|shorts|\blive\b|\bvod\b|empires|seed.*speed\s*run|speed\s*run.*seed|nutshell|memory\s*lane|best\s*bits|\bbest\s+of\b|coffee|moby\s*dick|good\s*morning'
+
+[series."Life Series"]
+skip = 'stream|shorts|\blive\b|movie|react|moments|highlights|recap|trailer|teaser|deaths in|extended cut|hunger\s*games|🔴|best\s*bits|\bbest\s+of\b|\blore\b|fan[\s-]*(made|game)|training|plugin|misadventures|sims\s*4|achievement\s*hunter'
+
 [[collection]]
 name = "Season 11"
 playlist = 'hermit\s*craft[\s:|-]*(season\s*|s)?(11|xi)\b'
 video_title = 'hermit\s*craft[\s:|-]*(season\s*|s)?(11|xi)\b'
-skip = 'stream|shorts|\blive\b|\bvod\b|empires|seed.*speed\s*run|speed\s*run.*seed|nutshell|memory\s*lane|best\s*bits|\bbest\s+of\b|coffee|moby\s*dick|good\s*morning'
 starts = "2025-11-01"
 
 [collection.teams]
@@ -58,7 +73,6 @@ starts = "2025-11-01"
 name = "Season 10"
 playlist = 'hermit\s*craft[\s:|-]*(season\s*|s)?(10|x)\b'
 video_title = 'hermit\s*craft[\s:|-]*(season\s*|s)?(10|x)\b'
-skip = 'stream|shorts|\blive\b|\bvod\b|empires|seed.*speed\s*run|speed\s*run.*seed|nutshell|memory\s*lane|best\s*bits|\bbest\s+of\b|coffee|moby\s*dick|good\s*morning'
 starts = "2024-02-03"
 ends = "2025-12-01"
 members = ["BdoubleO100", "Cubfan135", "Docm77", "Etho", "FalseSymmetry", "GeminiTay", "Grian", "Hypnotizd", "iJevin", "impulseSV", "Joe Hills", "Keralis", "Mumbo Jumbo", "PearlescentMoon", "Rendog", "GoodTimesWithScar", "SmallishBeans", "Skizzleman", "Tango Tek", "VintageBeef", "Welsknight", "xBCrafted", "Xisumavoid", "Zedaph", "ZombieCleo", "Iskall85", "Stressmonster101"]
@@ -69,9 +83,7 @@ members = ["BdoubleO100", "Cubfan135", "Docm77", "Etho", "FalseSymmetry", "Gemin
 [[collection]]
 name = "Season 9"
 series = "Hermitcraft"
-playlist = 'hermit\s*craft[\s:|!~\[\(\-]*(?:(?:vanilla|amplified|survival(?:\s*lp)?|(?:minecraft\s*)?server|smp)!?[\s:|!~\[\(\-]*)*(?:seasons?\s*|series\s*|s)?(9|ix)\b'
-video_title = 'hermit\s*craft[\s:|!~\[\(\-]*(?:(?:vanilla|amplified|survival(?:\s*lp)?|(?:minecraft\s*)?server|smp)!?[\s:|!~\[\(\-]*)*(?:seasons?\s*|series\s*|s)?(9|ix)\b'
-skip = 'stream|shorts|\blive\b|\bvod\b|empires|seed.*speed\s*run|speed\s*run.*seed|nutshell|memory\s*lane|best\s*bits|\bbest\s+of\b|coffee|moby\s*dick|good\s*morning'
+number = '9|ix'
 starts = "2022-03-01"
 ends = "2024-02-02"
 members = ["BdoubleO100", "Cubfan135", "Docm77", "Etho", "FalseSymmetry", "GeminiTay", "GoodTimesWithScar", "Grian",
@@ -83,9 +95,7 @@ members = ["BdoubleO100", "Cubfan135", "Docm77", "Etho", "FalseSymmetry", "Gemin
 [[collection]]
 name = "Season 8"
 series = "Hermitcraft"
-playlist = 'hermit\s*craft[\s:|!~\[\(\-]*(?:(?:vanilla|amplified|survival(?:\s*lp)?|(?:minecraft\s*)?server|smp)!?[\s:|!~\[\(\-]*)*(?:seasons?\s*|series\s*|s)?(8|viii)\b'
-video_title = 'hermit\s*craft[\s:|!~\[\(\-]*(?:(?:vanilla|amplified|survival(?:\s*lp)?|(?:minecraft\s*)?server|smp)!?[\s:|!~\[\(\-]*)*(?:seasons?\s*|series\s*|s)?(8|viii)\b'
-skip = 'stream|shorts|\blive\b|\bvod\b|empires|seed.*speed\s*run|speed\s*run.*seed|nutshell|memory\s*lane|best\s*bits|\bbest\s+of\b|coffee|moby\s*dick|good\s*morning'
+number = '8|viii'
 starts = "2021-06-15"
 ends = "2022-04-05"
 members = ["BdoubleO100", "Cubfan135", "Docm77", "Etho", "FalseSymmetry", "GeminiTay", "GoodTimesWithScar", "Grian",
@@ -98,9 +108,7 @@ members = ["BdoubleO100", "Cubfan135", "Docm77", "Etho", "FalseSymmetry", "Gemin
 [[collection]]
 name = "Season 7"
 series = "Hermitcraft"
-playlist = 'hermit\s*craft[\s:|!~\[\(\-]*(?:(?:vanilla|amplified|survival(?:\s*lp)?|(?:minecraft\s*)?server|smp)!?[\s:|!~\[\(\-]*)*(?:seasons?\s*|series\s*|s)?(7|vii)\b'
-video_title = 'hermit\s*craft[\s:|!~\[\(\-]*(?:(?:vanilla|amplified|survival(?:\s*lp)?|(?:minecraft\s*)?server|smp)!?[\s:|!~\[\(\-]*)*(?:seasons?\s*|series\s*|s)?(7|vii)\b'
-skip = 'stream|shorts|\blive\b|\bvod\b|empires|seed.*speed\s*run|speed\s*run.*seed|nutshell|memory\s*lane|best\s*bits|\bbest\s+of\b|coffee|moby\s*dick|good\s*morning'
+number = '7|vii'
 starts = "2020-02-24"
 ends = "2021-07-20"
 members = ["BdoubleO100", "Biffa2001", "Cubfan135", "Docm77", "Etho", "FalseSymmetry", "GoodTimesWithScar", "Grian",
@@ -113,9 +121,7 @@ members = ["BdoubleO100", "Biffa2001", "Cubfan135", "Docm77", "Etho", "FalseSymm
 name = "Season 6"
 paused = true
 series = "Hermitcraft"
-playlist = 'hermit\s*craft[\s:|!~\[\(\-]*(?:(?:vanilla|amplified|survival(?:\s*lp)?|(?:minecraft\s*)?server|smp)!?[\s:|!~\[\(\-]*)*(?:seasons?\s*|series\s*|s)?(6|vi)\b'
-video_title = 'hermit\s*craft[\s:|!~\[\(\-]*(?:(?:vanilla|amplified|survival(?:\s*lp)?|(?:minecraft\s*)?server|smp)!?[\s:|!~\[\(\-]*)*(?:seasons?\s*|series\s*|s)?(6|vi)\b'
-skip = 'stream|shorts|\blive\b|\bvod\b|empires|seed.*speed\s*run|speed\s*run.*seed|nutshell|memory\s*lane|best\s*bits|\bbest\s+of\b|coffee|moby\s*dick|good\s*morning'
+number = '6|vi'
 starts = "2018-07-15"
 ends = "2020-03-31"
 members = ["BdoubleO100", "Biffa2001", "Cubfan135", "Docm77", "FalseSymmetry", "GoodTimesWithScar", "Grian", "iJevin",
@@ -128,9 +134,7 @@ members = ["BdoubleO100", "Biffa2001", "Cubfan135", "Docm77", "FalseSymmetry", "
 name = "Season 5"
 paused = true
 series = "Hermitcraft"
-playlist = 'hermit\s*craft[\s:|!~\[\(\-]*(?:(?:vanilla|amplified|survival(?:\s*lp)?|(?:minecraft\s*)?server|smp)!?[\s:|!~\[\(\-]*)*(?:seasons?\s*|series\s*|s)?(5|v)\b'
-video_title = 'hermit\s*craft[\s:|!~\[\(\-]*(?:(?:vanilla|amplified|survival(?:\s*lp)?|(?:minecraft\s*)?server|smp)!?[\s:|!~\[\(\-]*)*(?:seasons?\s*|series\s*|s)?(5|v)\b'
-skip = 'stream|shorts|\blive\b|\bvod\b|empires|seed.*speed\s*run|speed\s*run.*seed|nutshell|memory\s*lane|best\s*bits|\bbest\s+of\b|coffee|moby\s*dick|good\s*morning'
+number = '5|v'
 starts = "2017-04-09"
 ends = "2018-08-20"
 members = ["BdoubleO100", "Biffa2001", "Cubfan135", "Docm77", "Etho", "FalseSymmetry", "GoodTimesWithScar", "iJevin",
@@ -144,9 +148,7 @@ members = ["BdoubleO100", "Biffa2001", "Cubfan135", "Docm77", "Etho", "FalseSymm
 name = "Season 4"
 paused = true
 series = "Hermitcraft"
-playlist = 'hermit\s*craft[\s:|!~\[\(\-]*(?:(?:vanilla|amplified|survival(?:\s*lp)?|(?:minecraft\s*)?server|smp)!?[\s:|!~\[\(\-]*)*(?:seasons?\s*|series\s*|s)?(4|iv)\b'
-video_title = 'hermit\s*craft[\s:|!~\[\(\-]*(?:(?:vanilla|amplified|survival(?:\s*lp)?|(?:minecraft\s*)?server|smp)!?[\s:|!~\[\(\-]*)*(?:seasons?\s*|series\s*|s)?(4|iv)\b'
-skip = 'stream|shorts|\blive\b|\bvod\b|empires|seed.*speed\s*run|speed\s*run.*seed|nutshell|memory\s*lane|best\s*bits|\bbest\s+of\b|coffee|moby\s*dick|good\s*morning'
+number = '4|iv'
 starts = "2016-02-20"
 ends = "2017-05-15"
 members = ["Biffa2001", "Cubfan135", "Docm77", "Etho", "FalseSymmetry", "GoodTimesWithScar", "Hypnotizd", "iJevin",
@@ -162,7 +164,6 @@ paused = true
 series = "Hermitcraft"
 playlist = 'hermit\s*craft[\s:|!~\[\(\-]*(?:(?:vanilla|amplified|survival(?:\s*lp)?|(?:minecraft\s*)?server|smp)!?[\s:|!~\[\(\-]*)*(?:seasons?\s*|series\s*|s)?(3|iii)\b|hermit\s*craft[\s:|!~\[\(\-]*(?:vanilla[\s:|!~\[\(\-]*)?amplified'
 video_title = 'hermit\s*craft[\s:|!~\[\(\-]*(?:(?:vanilla|amplified|survival(?:\s*lp)?|(?:minecraft\s*)?server|smp)!?[\s:|!~\[\(\-]*)*(?:seasons?\s*|series\s*|s)?(3|iii)\b|hermit\s*craft[\s:|!~\[\(\-]*(?:vanilla[\s:|!~\[\(\-]*)?amplified'
-skip = 'stream|shorts|\blive\b|\bvod\b|empires|seed.*speed\s*run|speed\s*run.*seed|nutshell|memory\s*lane|best\s*bits|\bbest\s+of\b|coffee|moby\s*dick|good\s*morning'
 starts = "2014-10-13"
 ends = "2016-03-25"
 members = ["Biffa2001", "Docm77", "Etho", "FalseSymmetry", "Hypnotizd", "IAmSp00n", "iJevin", "impulseSV", "Joe Hills",
@@ -175,9 +176,7 @@ members = ["Biffa2001", "Docm77", "Etho", "FalseSymmetry", "Hypnotizd", "IAmSp00
 name = "Season 2"
 paused = true
 series = "Hermitcraft"
-playlist = 'hermit\s*craft[\s:|!~\[\(\-]*(?:(?:vanilla|amplified|survival(?:\s*lp)?|(?:minecraft\s*)?server|smp)!?[\s:|!~\[\(\-]*)*(?:seasons?\s*|series\s*|s)?(2|ii)\b'
-video_title = 'hermit\s*craft[\s:|!~\[\(\-]*(?:(?:vanilla|amplified|survival(?:\s*lp)?|(?:minecraft\s*)?server|smp)!?[\s:|!~\[\(\-]*)*(?:seasons?\s*|series\s*|s)?(2|ii)\b'
-skip = 'stream|shorts|\blive\b|\bvod\b|empires|seed.*speed\s*run|speed\s*run.*seed|nutshell|memory\s*lane|best\s*bits|\bbest\s+of\b|coffee|moby\s*dick|good\s*morning'
+number = '2|ii'
 starts = "2013-06-05"
 ends = "2014-11-15"
 members = ["Aureylian", "Biffa2001", "CilantroGamer", "Dewtroid", "FalseSymmetry", "Hypnotizd", "IAmSp00n", "iJevin",
@@ -204,7 +203,6 @@ paused = true
 series = "Hermitcraft"
 playlist = 'hermit\s*craft[\s:|!~\[\(\-]*(?:(?:vanilla|amplified|survival(?:\s*lp)?|(?:minecraft\s*)?server|smp)!?[\s:|!~\[\(\-]*)*(?:seasons?\s*|series\s*|s)?(1)\b|^\W*(?:minecraft\W*|the\s+|\w+:\s*)?hermit\s*craft(?:\W*(?:server|vanilla|smp|survival|the\s+original\s+series|with\s+joe\s+hills|red3yz))*\W*$'
 video_title = 'hermit\s*craft(?![\s:|!~\[\(\-]*(?:(?:vanilla|amplified|survival(?:\s*lp)?|(?:minecraft\s*)?server|smp)!?[\s:|!~\[\(\-]*)*(?:2\.0|ii\b|seasons?\s*2\b|series\s*2\b|s2\b))'
-skip = 'stream|shorts|\blive\b|\bvod\b|empires|seed.*speed\s*run|speed\s*run.*seed|nutshell|memory\s*lane|best\s*bits|\bbest\s+of\b|coffee|moby\s*dick|good\s*morning'
 starts = "2012-04-08"
 ends = "2013-07-07"
 members = ["777static777", "Aureylian", "BdoubleO100", "Biffa2001", "BrenyBeast", "CilantroGamer", "Coestar",
@@ -220,7 +218,6 @@ name = "Final Life"
 series = "Life Series"
 playlist = 'final\s*life'
 video_title = '\bfinal\s*life\b'
-skip = 'stream|shorts|\blive\b|movie|react|moments|highlights|recap|trailer|teaser|deaths in|extended cut|hunger\s*games|🔴|best\s*bits|\bbest\s+of\b|\blore\b|fan[\s-]*(made|game)|training|plugin|misadventures|sims\s*4|achievement\s*hunter'
 starts = "2026-10-23"
 members = ["BdoubleO100", "BigB", "Dangthatsalongname", "GeminiTay", "GoodTimesWithScar", "Grian", "impulseSV",
            "InTheLittleWood", "Mumbo Jumbo", "PearlescentMoon", "Rendog", "Skizzleman", "SmallishBeans", "Solidarity",
@@ -231,7 +228,6 @@ name = "Nice Life"
 series = "Life Series"
 playlist = 'nice\s*life'
 video_title = '\bnice\s*life\b'
-skip = 'stream|shorts|\blive\b|movie|react|moments|highlights|recap|trailer|teaser|deaths in|extended cut|hunger\s*games|🔴|best\s*bits|\bbest\s+of\b|\blore\b|fan[\s-]*(made|game)|training|plugin|misadventures|sims\s*4|achievement\s*hunter'
 starts = "2025-11-15"
 members = ["SmallishBeans", "Dangthatsalongname", "Rendog", "InTheLittleWood", "GeminiTay", "Solidarity", "BigB",
            "Grian", "ZombieCleo", "GoodTimesWithScar", "PearlescentMoon", "Skizzleman", "BdoubleO100", "impulseSV"]
@@ -249,7 +245,6 @@ name = "Past Life"
 series = "Life Series"
 playlist = '\bpast\s*life\b'
 video_title = '\bpast\s*life\b'
-skip = 'stream|shorts|\blive\b|movie|react|moments|highlights|recap|trailer|teaser|deaths in|extended cut|hunger\s*games|🔴|best\s*bits|\bbest\s+of\b|\blore\b|fan[\s-]*(made|game)|training|plugin|misadventures|sims\s*4|achievement\s*hunter'
 starts = "2025-07-07"
 ends = "2025-10-10"
 members = ["BdoubleO100", "BigB", "Etho", "GeminiTay", "GoodTimesWithScar", "Grian", "InTheLittleWood",
@@ -269,7 +264,6 @@ name = "Simple Life"
 series = "Life Series"
 playlist = '\bsimple\s*life\b'
 video_title = '\bsimple\s*life\b'
-skip = 'stream|shorts|\blive\b|movie|react|moments|highlights|recap|trailer|teaser|deaths in|extended cut|hunger\s*games|🔴|best\s*bits|\bbest\s+of\b|\blore\b|fan[\s-]*(made|game)|training|plugin|misadventures|sims\s*4|achievement\s*hunter'
 starts = "2025-03-28"
 ends = "2025-05-13"
 members = ["BdoubleO100", "BigB", "GeminiTay", "GoodTimesWithScar", "Grian", "InTheLittleWood", "PearlescentMoon",
@@ -286,7 +280,6 @@ name = "Wild Life"
 series = "Life Series"
 playlist = '\bwild\s*life\b'
 video_title = '\bwild\s*life\b'
-skip = 'stream|shorts|\blive\b|movie|react|moments|highlights|recap|trailer|teaser|deaths in|extended cut|hunger\s*games|🔴|best\s*bits|\bbest\s+of\b|\blore\b|fan[\s-]*(made|game)|training|plugin|misadventures|sims\s*4|achievement\s*hunter'
 starts = "2024-10-15"
 ends = "2025-01-18"
 members = ["BdoubleO100", "BigB", "Etho", "GeminiTay", "GoodTimesWithScar", "Grian", "InTheLittleWood",
@@ -307,7 +300,6 @@ name = "Real Life"
 series = "Life Series"
 playlist = '^\W*real\s*life\W*$'   # only a playlist named just that: "Real Life Videos..." is vlogs
 video_title = '(?<!in\s)\breal\s*life\b'
-skip = 'stream|shorts|\blive\b|movie|react|moments|highlights|recap|trailer|teaser|deaths in|extended cut|hunger\s*games|🔴|best\s*bits|\bbest\s+of\b|\blore\b|fan[\s-]*(made|game)|training|plugin|misadventures|sims\s*4|achievement\s*hunter'
 starts = "2024-03-28"
 ends = "2024-05-13"
 members = ["BigB", "GeminiTay", "GoodTimesWithScar", "Grian", "InTheLittleWood", "PearlescentMoon", "Rendog",
@@ -325,7 +317,6 @@ name = "Secret Life"
 series = "Life Series"
 playlist = '\bsecret\s*life\b'
 video_title = '\bsecret\s*life\b'
-skip = 'stream|shorts|\blive\b|movie|react|moments|highlights|recap|trailer|teaser|deaths in|extended cut|hunger\s*games|🔴|best\s*bits|\bbest\s+of\b|\blore\b|fan[\s-]*(made|game)|training|plugin|misadventures|sims\s*4|achievement\s*hunter'
 starts = "2023-10-16"
 ends = "2024-01-26"
 members = ["BdoubleO100", "BigB", "Etho", "GeminiTay", "GoodTimesWithScar", "Grian", "InTheLittleWood",
@@ -345,7 +336,6 @@ name = "Limited Life"
 series = "Life Series"
 playlist = '\blimited\s*life\b'
 video_title = '\blimited\s*life\b'
-skip = 'stream|shorts|\blive\b|movie|react|moments|highlights|recap|trailer|teaser|deaths in|extended cut|hunger\s*games|🔴|best\s*bits|\bbest\s+of\b|\blore\b|fan[\s-]*(made|game)|training|plugin|misadventures|sims\s*4|achievement\s*hunter'
 starts = "2023-02-27"
 ends = "2023-06-02"
 members = ["BdoubleO100", "BigB", "Etho", "GoodTimesWithScar", "Grian", "InTheLittleWood", "PearlescentMoon",
@@ -366,7 +356,6 @@ name = "Double Life"
 series = "Life Series"
 playlist = '\bdouble\s*life\b'
 video_title = '\bdouble\s*life\b'
-skip = 'stream|shorts|\blive\b|movie|react|moments|highlights|recap|trailer|teaser|deaths in|extended cut|hunger\s*games|🔴|best\s*bits|\bbest\s+of\b|\blore\b|fan[\s-]*(made|game)|training|plugin|misadventures|sims\s*4|achievement\s*hunter'
 starts = "2022-06-13"
 ends = "2022-09-02"
 members = ["BdoubleO100", "BigB", "Etho", "GoodTimesWithScar", "Grian", "InTheLittleWood", "PearlescentMoon",
@@ -388,7 +377,6 @@ name = "Last Life"
 series = "Life Series"
 playlist = '\blast\s*life\b'
 video_title = '\blast\s*life\b'
-skip = 'stream|shorts|\blive\b|movie|react|moments|highlights|recap|trailer|teaser|deaths in|extended cut|hunger\s*games|🔴|best\s*bits|\bbest\s+of\b|\blore\b|fan[\s-]*(made|game)|training|plugin|misadventures|sims\s*4|achievement\s*hunter'
 starts = "2021-09-17"
 ends = "2021-12-28"
 members = ["BdoubleO100", "BigB", "Etho", "GoodTimesWithScar", "Grian", "InTheLittleWood", "LDShadowLady",
@@ -413,7 +401,6 @@ name = "3rd Life"
 series = "Life Series"
 playlist = '^(?!.*\blast\s*life).*\b(3rd|third)\s*life\b'
 video_title = '^(?!.*\blast\s*life).*\b(3rd|third)\s*life\b'
-skip = 'stream|shorts|\blive\b|movie|react|moments|highlights|recap|trailer|teaser|deaths in|extended cut|hunger\s*games|🔴|best\s*bits|\bbest\s+of\b|\blore\b|fan[\s-]*(made|game)|training|plugin|misadventures|sims\s*4|achievement\s*hunter'
 starts = "2021-04-16"
 ends = "2021-07-20"
 members = ["BdoubleO100", "BigB", "Etho", "GoodTimesWithScar", "Grian", "InTheLittleWood", "Rendog", "Skizzleman",

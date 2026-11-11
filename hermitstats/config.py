@@ -8,6 +8,28 @@ from pathlib import Path
 
 STREAM_MIN_S = 60 * 60
 
+# Every key hermits.toml may use: a typo ("only_listd") is an error, not silently ignored.
+_TOP_KEYS = {"archive_channels", "side_series", "streams", "deploy", "series", "collection", "hermit"}
+_DEPLOY_KEYS = {"target", "url"}
+_SERIES_KEYS = {"skip", "playlist", "video_title"}
+_COLLECTION_KEYS = {"name", "number", "playlist", "video_title", "skip", "starts", "ends", "series", "teams",
+                    "members", "paused"}
+_HERMIT_KEYS = {"name", "channel", "aliases", "exclude", "playlists", "short", "only_listed", "respell"}
+
+
+class ConfigError(ValueError):
+    """hermits.toml says something that can't be right."""
+
+
+def _slug(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+
+
+def _check(table: dict, allowed: set, where: str) -> None:
+    unknown = sorted(set(table) - allowed)
+    if unknown:
+        raise ConfigError(f"hermits.toml: unknown key{'s' * (len(unknown) > 1)} {', '.join(unknown)} in {where}")
+
 
 @dataclass
 class Collection:
@@ -25,7 +47,7 @@ class Collection:
 
     @property
     def slug(self) -> str:
-        return re.sub(r"[^a-z0-9]+", "-", self.name.lower()).strip("-")
+        return _slug(self.name)
 
     def wants(self, title: str, upload_date: str | None = None) -> bool:
         if self.skip and self.skip.search(title or "") or self.side(title):
@@ -62,7 +84,7 @@ class Hermit:
 
     @property
     def slug(self) -> str:
-        return re.sub(r"[^a-z0-9]+", "-", self.name.lower()).strip("-")
+        return _slug(self.name)
 
     @property
     def url(self) -> str:
@@ -82,12 +104,6 @@ class Config:
     site_url: str | None
     archive_channels: list[str] = field(default_factory=list)   # handles whose reuploads stay the hermit's
 
-    def collection(self, name: str) -> Collection:
-        for c in self.collections:
-            if c.name.lower() == name.lower():
-                return c
-        raise LookupError(name)
-
     def hermit(self, query: str) -> Hermit:
         q = query.lower().lstrip("@")
         for h in self.hermits:
@@ -96,18 +112,44 @@ class Config:
         raise LookupError(query)
 
 
+def _pattern(c: dict, key: str, defaults: dict) -> str | None:
+    """A collection's own pattern, or its series' with {n} filled in from the collection's `number` (a series
+    pattern with {n} is only for collections that have one)."""
+    if c.get(key):
+        return c[key]
+    template = defaults.get(key)
+    if not template or ("{n}" in template and not c.get("number")):
+        return None
+    return template.replace("{n}", str(c.get("number", "")))
+
+
 def load(path: Path) -> Config:
     raw = tomllib.loads(path.read_text())
+    _check(raw, _TOP_KEYS, "the top level")
+    _check(raw.get("deploy", {}), _DEPLOY_KEYS, "[deploy]")
+    series = raw.get("series", {})
+    for name, defaults in series.items():
+        _check(defaults, _SERIES_KEYS, f"[series.{name}]")
+    for c in raw.get("collection", []):
+        _check(c, _COLLECTION_KEYS, f"collection {c.get('name', '?')!r}")
+    for h in raw.get("hermit", []):
+        _check(h, _HERMIT_KEYS, f"hermit {h.get('name', '?')!r}")
     raw["collection"] = [c for c in raw.get("collection", []) if not c.get("paused")]   # kept for later, not searched
-    collections = [
-        Collection(c["name"], re.compile(c["playlist"], re.I),
-                   re.compile(c["video_title"], re.I) if c.get("video_title") else None,
-                   re.compile(c["skip"], re.I) if c.get("skip") else None,
-                   c["starts"].replace("-", "") if c.get("starts") else None,
-                   c["ends"].replace("-", "") if c.get("ends") else None,
-                   c.get("series", "Hermitcraft"))
-        for c in raw.get("collection", [])
-    ]
+    collections = []
+    for c in raw["collection"]:
+        defaults = series.get(c.get("series", "Hermitcraft"), {})
+        playlist, video_title = _pattern(c, "playlist", defaults), _pattern(c, "video_title", defaults)
+        skip = c.get("skip") or defaults.get("skip")
+        if not playlist:
+            raise ConfigError(f"hermits.toml: collection {c['name']!r} needs a `playlist` pattern, or a `number` "
+                              f"for its series' pattern")
+        collections.append(Collection(
+            c["name"], re.compile(playlist, re.I),
+            re.compile(video_title, re.I) if video_title else None,
+            re.compile(skip, re.I) if skip else None,
+            c["starts"].replace("-", "") if c.get("starts") else None,
+            c["ends"].replace("-", "") if c.get("ends") else None,
+            c.get("series", "Hermitcraft")))
     hermits = [Hermit(h["name"], h["channel"], [a.lower() for a in h.get("aliases", [])],
                       [e.lower() for e in h.get("exclude", [])], h.get("playlists", {}), h.get("short") or h["name"],
                       h.get("only_listed", False), respell={k.lower(): v.lower() for k, v in h.get("respell", {}).items()})
@@ -117,7 +159,7 @@ def load(path: Path) -> Config:
                  [a.lower().lstrip("@") for a in raw.get("archive_channels", [])])
     side = re.compile(raw["side_series"], re.I) if raw.get("side_series") else None
     streams = re.compile(raw["streams"], re.I) if raw.get("streams") else None
-    for c, rc in zip(collections, raw.get("collection", [])):
+    for c, rc in zip(collections, raw["collection"]):
         c.side_series = side
         c.streams = streams
         c.teams = {team: [cfg.hermit(m).slug for m in members] for team, members in rc.get("teams", {}).items()}
