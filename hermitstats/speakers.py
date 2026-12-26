@@ -135,6 +135,8 @@ OWNER_BONUS = 0.05   # in their own episode, a close call goes to the owner
 SMOOTH = 2           # windows either side averaged in, so a voice doesn't flicker word to word
 STRANGER = 0.5       # an episode whose main voice matches no voiceprint this well is nobody we know
 GAP = 2.0            # a word this far from any speech window keeps the owner (VAD missed it)
+RUN_SECONDS = 5.0    # a voice's words are saved in stretches about this long, like a caption line: a run only
+                     # knows when it starts, so ten minutes of solo talking in one run would all be at its start
 
 
 def voiceprint(embs: np.ndarray, keep: float = 0.5, rounds: int = 5) -> np.ndarray:
@@ -169,20 +171,30 @@ def label(embs: np.ndarray, prints: dict[str, np.ndarray], owner: str) -> list[s
     return [names[b] if sim[i, b] >= MIN_SIM else None for i, b in enumerate(best)]
 
 
+def _in_note(said: str) -> bool:
+    """True part-way through a bracketed note, "[GRIAN" of "[GRIAN laughs]". A bracket nobody closes stops
+    counting after a line's worth of text."""
+    i = said.rfind("[")
+    return i >= 0 and "]" not in said[i:] and len(said) - i < 80
+
+
 def attribute(words: list, times: np.ndarray, labels: list, owner: str) -> list[list]:
-    """Caption words joined into [start, end, speaker, text] runs, speaker None for an unknown voice.
+    """Caption words joined into [start, end, speaker, text] runs, speaker None for an unknown voice. A run ends
+    when the voice changes or after RUN_SECONDS, but not inside a [note], which the build has to see whole.
     Each word goes to the window whose middle is nearest; with no speech window near it, to the owner."""
-    if not words:
-        return []
-    if not len(times):
-        return [[words[0][0], words[-1][0], owner, " ".join(w for _, w in words)]]
-    mids = times.mean(1)
+    mids = times.mean(1) if len(times) else None
+
+    def voice(t):
+        if mids is None:
+            return owner
+        i = int(np.clip(np.searchsorted(mids, t), 1, len(mids) - 1)) if len(mids) > 1 else 0
+        i = i - 1 if i and abs(mids[i - 1] - t) <= abs(mids[i] - t) else i
+        return labels[i] if abs(mids[i] - t) <= GAP else owner
+
     out = []
     for t, w in words:
-        i = int(np.clip(np.searchsorted(mids, t), 1, len(mids) - 1))
-        i = i - 1 if abs(mids[i - 1] - t) <= abs(mids[i] - t) else i
-        who = labels[i] if abs(mids[i] - t) <= GAP else owner
-        if out and out[-1][2] == who:
+        who = voice(t)
+        if out and out[-1][2] == who and (t - out[-1][0] < RUN_SECONDS or _in_note(out[-1][3])):
             out[-1][1] = t
             out[-1][3] += " " + w
         else:
