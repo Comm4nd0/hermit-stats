@@ -1,6 +1,6 @@
 // Lint for the page in web/: mostly here to catch a name that doesn't exist before a visitor does.
 const browser = Object.fromEntries(`window document location history navigator localStorage console fetch
-  URL URLSearchParams File Image CSS Intl matchMedia getComputedStyle addEventListener scrollTo scrollX scrollY
+  URL URLSearchParams CustomEvent File Blob Response TextDecoder DecompressionStream Image CSS Intl matchMedia getComputedStyle addEventListener scrollTo scrollX scrollY
   setTimeout clearTimeout ResizeObserver`.split(/\s+/).map(n => [n, 'readonly']));
 
 export default [

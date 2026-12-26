@@ -70,10 +70,11 @@ CREATE INDEX IF NOT EXISTS videos_channel ON videos (channel);
 """
 
 # Columns added after the first release: (table, column, type). connect() adds any that are missing.
-_ADDED = (("videos", "error", "TEXT"), ("videos", "error_at", "INTEGER"), ("transcripts", "added_at", "INTEGER"))
+_ADDED = (("videos", "error", "TEXT"), ("videos", "error_at", "INTEGER"), ("transcripts", "added_at", "INTEGER"),
+          ("videos", "liked_views", "INTEGER"))     # the view count fetched with like_count
 
 _VIDEO_COLS = ("title", "description", "upload_date", "timestamp", "duration", "view_count",
-               "like_count", "comment_count", "url", "details_at")
+               "like_count", "comment_count", "url", "details_at", "liked_views")
 
 
 def connect(path: Path) -> sqlite3.Connection:
@@ -99,6 +100,10 @@ def upsert_channel(conn, channel_id: str, hermit: str, name: str, url: str, avat
 def upsert_video(conn, channel: str, v: dict) -> None:
     """Insert or update a video. Missing / None fields never overwrite known values."""
     row = {"id": v["id"], "channel": channel, **{c: v.get(c) for c in _VIDEO_COLS}}
+    # Playlists give a (rounded) view count every night, the video's own page gives views and likes together now
+    # and then: keep the views that go with the likes, or likes per view sinks as the views run on.
+    if v.get("like_count") is not None:
+        row["liked_views"] = v.get("view_count")
     updates = ", ".join(f"{c}=COALESCE(excluded.{c}, videos.{c})" for c in _VIDEO_COLS)
     conn.execute(
         f"""INSERT INTO videos (id, channel, {', '.join(_VIDEO_COLS)})

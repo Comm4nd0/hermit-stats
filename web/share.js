@@ -3,8 +3,8 @@
 import { esc, slugify } from './text.js';
 import { $, css, fitText, fmt, full } from './util.js';
 import {
-  H, MAX_COMPARE, META, VIDEOS, color, fullName, hashFor, hermitcraft, name, people, season, seasonTeams, state,
-  teamPressed, writeHash,
+  H, MAX_COMPARE, META, VIDEOS, color, fullName, hermitcraft, name, people, season, seasonTeams, state,
+  teamPressed, urlFor, writeUrl,
 } from './store.js';
 import { hermitMetrics, mentionsBy, namings, talksWith } from './stats.js';
 
@@ -96,7 +96,7 @@ export function tileOpts(tile) {
 /** The share menu: copy a link that opens the site on this card, download the picture, or the phone's share sheet. */
 export function openShare(btn, { id, file, title, image }) {
   closeShare();
-  const url = location.origin + location.pathname + hashFor({ card: id });
+  const url = location.origin + urlFor({ card: id });
   const menu = document.createElement('div');
   menu.className = 'share-menu'; menu.setAttribute('role', 'menu');
   const item = (label, fn) => {
@@ -139,7 +139,7 @@ export function showShared() {
   if (!state.card) return;
   const el = document.querySelector(`[data-panel].on [data-share="${CSS.escape(state.card)}"]`);
   state.card = null;
-  writeHash();
+  writeUrl();
   if (!el) return;
   el.scrollIntoView({ block: 'start' });
   el.classList.add('flash');

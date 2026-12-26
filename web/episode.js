@@ -3,7 +3,7 @@
 import { esc, tokenize } from './text.js';
 import { $, clock, css, fmt, longDate, sum, ytUrl } from './util.js';
 import {
-  H, TAB_NAMES, VIDEOS, color, epHref, episodes, name, searchHref, state, transcripts, words4,
+  H, META, TAB_NAMES, VIDEOS, color, epHref, episode, likeRate, name, sameViews, searchHref, state, words4,
 } from './store.js';
 import { axis, base, card, hbar, pageList, tip } from './charts.js';
 import { tileHTML } from './share.js';
@@ -11,13 +11,12 @@ import { reset, update } from './app.js';
 
 export async function episodePage(token) {
   const v = VIDEOS.find(x => x.id === state.ep);
-  const [tr, ex] = await Promise.all([transcripts(v.h), episodes(v.h)]);
+  const { tr: chunks, ...extra } = await episode(v.id);
   const el = reset('episode-cards', token);
   if (!el) return;
   const coll = state.coll;
   const mine = VIDEOS.filter(x => x.h === v.h).sort((a, b) => (a.d || '').localeCompare(b.d || '') || (a.ts || 0) - (b.ts || 0));
   const i = mine.indexOf(v), prev = mine[i - 1], next = mine[i + 1];
-  const chunks = tr[v.id] || [], extra = ex[v.id] || { mt: [], x: [] };
   const h = H[v.h], mins = v.dur / 60;
   const src = { 'auto-captions': 'auto-captions', 'manual-captions': 'creator’s captions', whisper: 'Whisper transcript' }[v.src] || v.src;
 
@@ -32,22 +31,22 @@ export async function episodePage(token) {
   $('#ep-back').onclick = () => { state.ep = null; update(); };
 
   // Each number next to this Hermit's usual for the season.
-  const avg = f => { const xs = mine.map(f).filter(x => x != null && isFinite(x)); return xs.length ? sum(xs, x => x) / xs.length : null; };
+  const avg = (f, among = mine) => { const xs = among.map(f).filter(x => x != null && isFinite(x)); return xs.length ? sum(xs, x => x) / xs.length : null; };
   const named = x => sum(Object.values(x.m), c => c);
-  const likes = x => x.v && x.l != null ? 1000 * x.l / x.v : null;
+  const alike = mine.filter(x => sameViews(x, v));       // views are only compared with ones counted the same way
   const tiles = [
     ['Words spoken', x => x.w, fmt], ['Words per minute', x => x.wpm, n => n.toFixed(0)],
     ['Vocabulary richness', x => x.r != null ? 100 * x.r : null, n => n.toFixed(1)], ['Minutes', x => x.dur / 60, n => n.toFixed(0)],
-    [words4('Mentions of other Hermits'), named, fmt], ['Views', x => x.v, fmt], ['Likes per 1k views', likes, n => n.toFixed(1)],
+    [words4('Mentions of other Hermits'), named, fmt], ['Views', x => x.v, fmt, alike], ['Likes per 1k views', likeRate, n => n.toFixed(1), alike],
   ];
-  $('#episode-tiles').innerHTML = tiles.map(([k, f, show]) => {
-    const val = f(v), usual = avg(f);
+  $('#episode-tiles').innerHTML = tiles.map(([k, f, show, among = mine]) => {
+    const val = f(v), usual = among.length > 2 ? avg(f, among) : null;
     let cmp = '';
     if (val != null && usual) {
       const d = 100 * (val - usual) / usual;
       cmp = Math.abs(d) < 5 ? 'about usual' : `${d > 0 ? '+' : '−'}${Math.abs(d).toFixed(0)}% vs usual`;
     }
-    return tileHTML(k, val == null ? '—' : show(val), cmp ? `<div class="cmp small muted" title="${esc(h.short)}’s average this season: ${esc(usual == null ? '—' : show(usual))}">${esc(cmp)}</div>` : '');
+    return tileHTML(k, val == null ? '—' : show(val), cmp ? `<div class="cmp small muted" title="${esc(h.short)}’s average this season${among.length < mine.length ? ` among episodes ${v.d < META.views_changed ? 'before' : 'since'} YouTube changed how it counts views` : ''}: ${esc(usual == null ? '—' : show(usual))}">${esc(cmp)}</div>` : '');
   }).join('');
 
   card(el, { title: 'Who’s named, and when', wide: true, sub: 'Each dot is a time another Hermit is named · click one to watch from there' +

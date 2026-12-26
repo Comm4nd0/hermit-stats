@@ -2,7 +2,7 @@
 
 import { noise } from './text.js';
 import { hours, sum } from './util.js';
-import { VIDEOS, byHermit, name, scope, words } from './store.js';
+import { VIDEOS, byHermit, name, present, words } from './store.js';
 
 export async function aggregateWords(slugs) {
   const docs = await Promise.all(slugs.map(words));
@@ -95,4 +95,5 @@ export function hermitMetrics() {
   return out;
 }
 
-export const pick = (metrics, k) => scope().filter(s => metrics[s]).map(s => ({ name: name(s), slug: s, value: metrics[s][k] }));
+/** One number for everyone this season, for a chart that ranks them (the selected ones stand out: hbar's `rank`). */
+export const pick = (metrics, k) => present().filter(s => metrics[s]).map(s => ({ name: name(s), slug: s, value: metrics[s][k] }));

@@ -4,7 +4,7 @@
 
 import { esc, slugify } from './text.js';
 import { $, css, fmt, full, sum, weekOf, weeks } from './util.js';
-import { byHermit, color, comparing, name, state, vids, words4 } from './store.js';
+import { FACES, META, VIDEOS, byHermit, color, comparing, name, present, rankColor, state, viewsChanged, words4 } from './store.js';
 import { shareButton, shareOpts } from './share.js';
 import { toggle } from './app.js';
 
@@ -37,7 +37,22 @@ export function cellColor(t) {
   return a.map((c, j) => c + (b[j] - c) * f);
 }
 
-export const inkOn = ([r, g, b]) => 0.299 * r + 0.587 * g + 0.114 * b > 150 ? '#0b0b0b' : '#ffffff';
+/** Black or white, whichever has more contrast on a colour (WCAG's measure). */
+export function inkOn(rgb) {
+  const [r, g, b] = rgb.map(c => { const x = c / 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 ? '#0b0b0b' : '#ffffff';
+}
+export const inkOnHex = h => inkOn([1, 3, 5].map(j => parseInt(h.slice(j, j + 2), 16)));
+
+/** An axis that lists people, each with their face beside the bar. `slugs`: who's on each row (null: nobody's). */
+export function faceAxis(names, slugs, extra = {}) {
+  const has = slugs.some(s => s && FACES[s]);
+  const rich = has ? Object.fromEntries(slugs.map((s, i) => [`f${i}`, { width: 18, height: 18, align: 'center',
+    backgroundColor: s && FACES[s] ? { image: FACES[s] } : 'transparent' }])) : undefined;
+  return axis({ type: 'category', inverse: true, data: names, axisLine: { show: false }, ...extra,
+    axisLabel: { color: css('--ink-2'), hideOverlap: false, interval: 0, ...extra.axisLabel,
+      ...(has ? { rich, formatter: (v, i) => `${v}  {f${i}|}` } : {}) } });
+}
 export const tip = (value, label, extra = '') => `<div class="hovercard"><b>${esc(value)}</b> ${esc(label)}${extra}</div>`;
 export const legend = () => ({ top: 0, left: 0, icon: 'roundRect', itemWidth: 14, itemHeight: 4, textStyle: { color: css('--ink-2') } });
 const VIEW_NAMES = { bar: 'Bars', line: 'Lines', scatter: 'Dots', heatmap: 'Heatmap', graph: 'Network', wordCloud: 'Word cloud', boxplot: 'Boxes', radar: 'Radar' };
@@ -56,6 +71,7 @@ export function card(container, spec) {
   for (const t of spec.tools || []) tools.appendChild(t);
   const result = spec.build();
   const body = $('.body', el);
+  if (result?.note) $('.sub', el).append(` · ${words4(result.note)}`);
   if (!result || result.empty) {
     body.innerHTML = `<div class="empty">${esc(result?.empty || 'Nothing to show for this selection.')}</div>`;
     return;
@@ -175,19 +191,31 @@ export function pageList(ul, n) {
   return box;
 }
 
-/** Ranked horizontal bars. items: [{name, value, slug?, extra?}] */
-/** zoom: start the axis near the smallest value (for rates that all sit in a narrow band) and show its scale.
+const nth = n => n + (n % 100 > 10 && n % 100 < 14 ? 'th' : { 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] ?? 'th');
+
+/** Where the selected Hermits come among everyone: "Grian is 3rd of 25". `slugs`: everyone, ranked. */
+export const rankNote = slugs => {
+  const sel = comparing() ? state.sel.filter(s => slugs.includes(s)) : [];
+  return sel.length && slugs.length > 3 ? sel.map((s, i) => `${name(s)}${i ? '' : ' is'} ${nth(slugs.indexOf(s) + 1)}`).join(', ') + ` of ${slugs.length}` : '';
+};
+
+/** Ranked horizontal bars. items: [{name, value, slug?, extra?}]
+    rank: the bars are everyone this season: all are kept, and the selected Hermits stand out from the rest.
+    zoom: start the axis near the smallest value (for rates that all sit in a narrow band) and show its scale.
     avg: a dashed line at the mean of the bars. */
-export function hbar(items, { unit = '', top = 25, decimals, onSlug = true, valueLabel = true, zoom = false, avg = false, labelWidth = 160 } = {}) {
-  items = items.filter(i => i.value > 0).sort((a, b) => b.value - a.value).slice(0, top);
+export function hbar(items, { unit = '', top = 25, decimals, onSlug = true, valueLabel = true, zoom = false, avg = false, rank = false, labelWidth = 160 } = {}) {
+  items = items.filter(i => i.value > 0).sort((a, b) => b.value - a.value).slice(0, rank ? undefined : top);
   if (!items.length) return null;
   const show = v => decimals != null ? v.toFixed(decimals) : fmt(v);
   const lo = items[items.length - 1].value, hi = items[0].value;
   const step = 10 ** Math.floor(Math.log10(hi - lo || 1));
   const min = zoom && items.length > 1 ? Math.max(0, Math.floor((lo - (hi - lo) * 0.5) / step) * step) : 0;
   const mean = sum(items, i => i.value) / items.length;
+  const paint = rank ? rankColor : color;
+  const slugs = items.map(i => i.slug && i.name === name(i.slug) ? i.slug : null);      // not "Grian in Mumbo's"
   return {
-    height: Math.max(160, items.length * 24 + 24) + (zoom ? 24 : 0),
+    note: rank ? rankNote(items.map(i => i.slug)) : '',
+    height: Math.max(items.length < 4 ? 40 + items.length * 32 : 160, items.length * 24 + 24) + (zoom ? 24 : 0),
     option: {
       ...base(),
       grid: { ...base().grid, left: 16, top: avg ? 28 : 16 },
@@ -195,11 +223,11 @@ export function hbar(items, { unit = '', top = 25, decimals, onSlug = true, valu
         ? tip(show(p.value) + (unit ? ' ' + unit : ''), 'average')
         : tip(show(p.value) + (unit ? ' ' + unit : ''), p.name, items[p.dataIndex].extra || '') },
       xAxis: axis({ type: 'value', min, axisLabel: { show: zoom, color: css('--muted') }, splitLine: { show: zoom, lineStyle: { color: css('--grid') } } }),
-      yAxis: axis({ type: 'category', inverse: true, data: items.map(i => i.name), axisLine: { show: false },
-        axisLabel: { color: css('--ink-2'), width: labelWidth, overflow: 'truncate', ellipsis: '…' } }),
+      yAxis: slugs.some(Boolean) ? faceAxis(items.map(i => i.name), slugs) : axis({ type: 'category', inverse: true, data: items.map(i => i.name),
+        axisLine: { show: false }, axisLabel: { color: css('--ink-2'), width: labelWidth, overflow: 'truncate', ellipsis: '…' } }),
       series: [{
         type: 'bar', barMaxWidth: 14, barCategoryGap: '30%',
-        data: items.map(i => ({ value: i.value, itemStyle: { color: i.slug ? color(i.slug) : css('--s1'), borderRadius: [0, 4, 4, 0] } })),
+        data: items.map(i => ({ value: i.value, itemStyle: { color: i.slug ? paint(i.slug) : css('--s1'), borderRadius: [0, 4, 4, 0] } })),
         label: { show: valueLabel, position: 'right', color: css('--ink-2'), fontSize: 12, formatter: p => show(p.value) },
         emphasis: { itemStyle: { opacity: 0.85 } },
         markLine: avg && items.length > 2 ? { silent: false, symbol: 'none', data: [{ xAxis: +mean.toFixed(3) }],
@@ -223,6 +251,7 @@ export function weekly(list, series, { unit = '', cumulative = false, type = 'li
       name: se.name, type, data, showSymbol: false, symbolSize: 8, smooth: false,
       lineStyle: { width: 2, color: se.color }, itemStyle: { color: se.color, borderRadius: [4, 4, 0, 0] },
       barMaxWidth: 18, emphasis: { focus: 'series' },
+      labelLayout: { moveOverlap: 'shiftY' },
       endLabel: series.length > 1 && type === 'line' ? { show: true, formatter: '{a}', color: css('--ink-2') } : undefined,
     };
   });
@@ -256,27 +285,37 @@ export function perHermitSeries(list, f, totalName) {
 
 export const countByWeek = (list, val = () => 1) => { const m = {}; for (const v of list) if (v.d) m[weekOf(v.d)] = (m[weekOf(v.d)] || 0) + val(v); return m; };
 
-export function boxplot(slugs, f, unit) {
-  const g = byHermit(vids());
-  const rows = slugs.filter(s => g[s]?.length).map(s => {
+/** Everyone's spread of a number over their episodes; the selected Hermits stand out. */
+export function boxplot(f, unit) {
+  const g = byHermit(VIDEOS);
+  const rows = present().filter(s => g[s]?.length).map(s => {
     const xs = g[s].map(f).filter(x => x > 0).sort((a, b) => a - b);
     const q = p => { const i = (xs.length - 1) * p, lo = Math.floor(i); return xs[lo] + (xs[Math.ceil(i)] - xs[lo]) * (i - lo); };
     return { slug: s, name: name(s), min: xs[0], q1: q(0.25), med: q(0.5), q3: q(0.75), max: xs[xs.length - 1] };
   }).sort((a, b) => b.med - a.med);
   if (!rows.length) return null;
   return {
+    note: rankNote(rows.map(r => r.slug)),
     height: Math.max(160, rows.length * 24 + 60),
     option: {
       ...base(),
       grid: { ...base().grid, bottom: 28 },      // room for the axis name under the axis, where it can't be cut off
       tooltip: { ...base().tooltip, trigger: 'item', formatter: p => { const r = rows[p.dataIndex]; return tip(r.med.toFixed(0) + ' ' + unit, `median · ${r.name}`, `<br>middle half ${r.q1.toFixed(0)}–${r.q3.toFixed(0)}<br>range ${r.min.toFixed(0)}–${r.max.toFixed(0)}`); } },
       xAxis: axis({ type: 'value', name: unit, nameLocation: 'middle', nameGap: 26, nameTextStyle: { color: css('--muted') } }),
-      yAxis: axis({ type: 'category', inverse: true, data: rows.map(r => r.name), axisLine: { show: false }, axisLabel: { color: css('--ink-2') } }),
+      yAxis: faceAxis(rows.map(r => r.name), rows.map(r => r.slug)),
       series: [{ type: 'boxplot', boxWidth: [6, 12], data: rows.map(r => ({ value: [r.min, r.q1, r.med, r.q3, r.max],
-        itemStyle: { color: css('--mark'), borderColor: color(r.slug), borderWidth: 1.5 } })) }],
+        itemStyle: { color: rankColor(r.slug) === css('--dim') ? 'transparent' : css('--mark'), borderColor: rankColor(r.slug), borderWidth: 1.5 } })) }],
     },
     onClick: p => toggle(rows[p.dataIndex].slug),
     table: { cols: [{ k: 'name', label: 'Hermit' }, { k: 'min', label: 'Shortest', n: true }, { k: 'q1', label: '25%', n: true }, { k: 'med', label: 'Median', n: true },
       { k: 'q3', label: '75%', n: true }, { k: 'max', label: 'Longest', n: true }], rows },
   };
 }
+
+/** A dated chart's marker for the day YouTube changed what a view is, when the season spans it. */
+export const viewsMark = () => viewsChanged() ? { markLine: { silent: true, symbol: 'none', data: [{ xAxis: META.views_changed }],
+  lineStyle: { color: css('--ink-2'), type: 'dashed', width: 1 },
+  label: { formatter: 'counting changed', position: 'end', color: css('--ink-2'), fontSize: 11 } } } : {};
+
+export const viewsNote = () => viewsChanged() ? ` · since ${new Date(META.views_changed + 'T00:00:00Z').toLocaleDateString('en-GB',
+  { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })} YouTube counts a view from the first frame, so newer episodes show more` : '';

@@ -1,21 +1,25 @@
 /* The tabs: one function each, drawing its cards for the current selection. */
 
-import { countPhrase, esc, excerpt, highlight, tokenize } from './text.js';
-import { $, clock, css, fmt, full, hours, loadImage, longDate, narrow, sum, ytUrl } from './util.js';
+import { esc } from './text.js';
+import { $, css, fmt, full, hours, loadImage, longDate, narrow, sum, ytUrl } from './util.js';
 import {
-  H, MAX_COMPARE, META, VIDEOS, VISIT, added, byHermit, color, comparing, epHref, hashFor, lastSeason, name,
-  openEpisode, people, present, scope, searchHref, season, seasonTeams, seasonVideos, state, transcripts, vids,
+  H, META, VIDEOS, VISIT, added, byHermit, color, comparing, epHref, lastSeason, likeRate, name, openEpisode, people,
+  present, scope, searchHref, seasonFacts, seasonTeams, seasonVideos, state, urlFor, vids, viewsChanged, voiceSplit,
   words, words4,
 } from './store.js';
 import {
   aggregateWords, guestWords, hermitMetrics, lexTotals, mentionsBy, namings, pace, pick, talksWith,
 } from './stats.js';
 import {
-  axis, base, boxplot, card, cellColor, countByWeek, hbar, inkOn, legend, pageList, perHermitSeries, tip, weekly,
+  axis, base, boxplot, card, cellColor, countByWeek, faceAxis, hbar, inkOn, inkOnHex, legend, pageList,
+  perHermitSeries, tip, viewsMark, viewsNote, weekly,
 } from './charts.js';
+import { labelSides, networkLayout } from './network.js';
 import { shareCard, tileHTML } from './share.js';
+import { searchTab } from './search.js';
+import { seasonsTab } from './seasons.js';
 import { statusPage } from './status.js';
-import { renderToken, reset, selectTeam, toggle, update } from './app.js';
+import { reset, selectTeam, toggle, update } from './app.js';
 
 export const TABS = {
   async overview(token) {
@@ -32,9 +36,10 @@ export const TABS = {
       ['Likes', fmt(sum(list, v => v.l))], [words4('Times another Hermit is named'), fmt(mentions)],
     ];
     const sharing = comparing() ? state.sel.filter(s => present().includes(s)) : [];
-    const [docs, faces] = await Promise.all([Promise.all(sharing.map(words)), Promise.all(sharing.map(s => loadImage(H[s].avatar)))]);
+    const [docs, faces, facts] = await Promise.all([Promise.all(sharing.map(words)), Promise.all(sharing.map(s => loadImage(H[s].avatar))), seasonFacts()]);
     const el = reset('overview-cards', token);
     if (!el) return;
+    drawFacts(facts);
     tiles.innerHTML = t.map(([k, v]) => tileHTML(k, v)).join('');
 
     const news = whatsNew();
@@ -56,11 +61,11 @@ export const TABS = {
       build: () => weekly(list, perHermitSeries(list, l => countByWeek(l, v => v.w), 'Words'), { cumulative: true }) });
     const m = hermitMetrics();
     card(el, { title: 'Hours of footage', sub: 'Total episode length by Hermit · click a bar to select',
-      build: () => hbar(pick(m, 'hours'), { unit: 'hours', decimals: 1 }) });
+      build: () => hbar(pick(m, 'hours'), { unit: 'hours', decimals: 1, rank: true }) });
     card(el, { title: 'Episode length', sub: 'Minutes per episode: the box spans the middle half, the line is the median',
-      build: () => boxplot(scope(), v => v.dur / 60, 'minutes') });
-    card(el, { title: 'Total views', sub: 'Across this season’s episodes',
-      build: () => hbar(pick(m, 'views'), { unit: 'views' }) });
+      build: () => boxplot(v => v.dur / 60, 'minutes') });
+    card(el, { title: 'Total views', sub: 'Across this season’s episodes' + viewsNote(),
+      build: () => hbar(pick(m, 'views'), { unit: 'views', rank: true }) });
     const teams = seasonTeams();
     if (teams.length) {
       card(el, { title: 'Teams', sub: 'Average views per episode for each team’s members · click a bar to select the team',
@@ -154,19 +159,16 @@ export const TABS = {
       build: () => hbar(Object.entries(lexTotals(list, state.lex)).map(([name, value]) => ({ name, value })), { unit: 'times', onSlug: false }) });
     card(el, { title: `${state.lex}, by Hermit`, sub: 'Per 10,000 words spoken, so long and short seasons compare fairly',
       build: () => {
-        const g = byHermit(list);
+        const g = byHermit(VIDEOS);
         return hbar(Object.entries(g).map(([s, l]) => {
           const n = sum(Object.values(lexTotals(l, state.lex)), x => x), w = sum(l, v => v.w);
           return { name: name(s), slug: s, value: w ? 1e4 * n / w : 0, extra: `<br>${full(n)} times in ${full(w)} words` };
-        }), { unit: 'per 10k words', decimals: 1 });
+        }), { unit: 'per 10k words', decimals: 1, rank: true });
       } });
   },
 
-  async interactions(token) {
-    // The season before, to compare with when both are split by voice.
-    const before = VIDEOS.some(v => v.sp) ? lastSeason() : null;
-    const then = before ? await seasonVideos(before).catch(() => null) : null;
-    const el = reset('interactions-cards', token);
+  async mentions(token) {
+    const el = reset('mentions-cards', token);
     if (!el) return;
     const all = VIDEOS, list = vids(), ps = present(), sel = new Set(state.sel);
     const g = byHermit(all);
@@ -175,35 +177,42 @@ export const TABS = {
     for (const [by, k, c] of namings(all)) if (H[k] && H[by]) pair[by + '>' + k] = (pair[by + '>' + k] || 0) + c;
 
     card(el, { title: 'Who talks about whom', wide: true, height: 560,
-      sub: 'Each Hermit’s three most-named connections (all of them for selected Hermits). Line thickness = how often the two name each other on camera; circle size = how often a Hermit is named. ' + (narrow() ? 'Tap to select.' : 'Drag to rearrange, click to select.'),
+      sub: 'Thicker line: they name each other more. Bigger circle: named more. Each Hermit’s ' + (narrow() ? 'two' : 'three') + ' strongest ties, and all of a selected one’s · ' + (narrow() ? 'tap to select' : 'drag to rearrange, click to select'),
       build: () => {
-        const nodesSet = new Set(ps);
-        for (const k of Object.keys(pair)) { const b = k.split('>')[1]; if (H[b]) nodesSet.add(b); }
-        const received = {};
-        for (const [k, c] of Object.entries(pair)) { const b = k.split('>')[1]; received[b] = (received[b] || 0) + c; }
-        const und = {};
-        for (const [k, c] of Object.entries(pair)) { const [a, b] = k.split('>'); const key = [a, b].sort().join('|'); und[key] = (und[key] || 0) + c; }
+        const received = {}, und = {};
+        for (const [k, c] of Object.entries(pair)) {
+          const [a, b] = k.split('>'), key = [a, b].sort().join('|');
+          received[b] = (received[b] || 0) + c;
+          und[key] = (und[key] || 0) + c;
+        }
+        const maxR = Math.max(1, ...Object.values(received)), phone = narrow();
+        // The cast, and anyone else who's named a fair bit (not on a phone, where there's no room for them).
+        const inIt = new Set([...ps, ...(phone ? [] : Object.keys(received).filter(s => received[s] >= 0.02 * maxR))]);
         const edges = Object.entries(und).sort((x, y) => y[1] - x[1]);
-        const maxE = edges[0]?.[1] || 1, maxR = Math.max(1, ...Object.values(received));
-        const strongest = new Set();
-        for (const s of nodesSet) edges.filter(([k]) => k.split('|').includes(s)).slice(0, 3).forEach(([k]) => strongest.add(k));
-        const keep = edges.filter(([k]) => strongest.has(k) || k.split('|').some(s => sel.has(s)));
-        const muted = css('--muted');
-        const nodes = [...nodesSet].map(s => ({
-          id: s, name: name(s), value: received[s] || 0,
-          symbolSize: 14 + 38 * Math.sqrt((received[s] || 0) / maxR),
+        const maxE = edges[0]?.[1] || 1, strongest = new Set();
+        const drawn = edges.filter(([k]) => k.split('|').every(s => inIt.has(s)));
+        for (const s of inIt) drawn.filter(([k]) => k.split('|').includes(s)).slice(0, phone ? 2 : 3).forEach(([k]) => strongest.add(k));
+        const keep = drawn.filter(([k]) => strongest.has(k) || k.split('|').some(s => sel.has(s)));
+        const muted = css('--dim'), height = phone ? 460 : 560;
+        const size = s => (phone ? 10 : 14) + (phone ? 22 : 38) * Math.sqrt((received[s] || 0) / maxR);
+        // Our own places, inside the card: the chart's own layout runs over its edges.
+        const box = { w: Math.max(240, el.clientWidth - (phone ? 90 : 130)), h: height - (phone ? 50 : 70) };
+        const at = networkLayout([...inIt].map(s => ({ id: s, size: size(s) })), drawn.filter(([k]) => strongest.has(k)).map(([k, c]) => [...k.split('|'), c / maxE]), box.w, box.h);
+        const side = labelSides([...inIt].map(s => ({ id: s, name: name(s), size: size(s) })), at, box.w, phone ? 11 : 12);
+        const nodes = [...inIt].map(s => ({
+          id: s, name: name(s), value: received[s] || 0, x: at[s][0], y: at[s][1], symbolSize: size(s),
           itemStyle: { color: sel.size ? (sel.has(s) ? color(s) : muted) : css('--s1'), borderColor: css('--surface'), borderWidth: 2,
             opacity: ps.includes(s) ? 1 : 0.5 },
-          label: { show: true, position: 'right', distance: 6, color: css('--ink-2'), fontSize: 12,
+          label: { show: true, position: side[s], distance: 5, color: css('--ink-2'), fontSize: phone ? 11 : 12,
             textBorderColor: css('--surface'), textBorderWidth: 3 },
         }));
         const links = keep.map(([k, c]) => {
           const [a, b] = k.split('|'), hot = !sel.size || sel.has(a) || sel.has(b);
           return { source: a, target: b, value: c,
-            lineStyle: { width: 0.5 + 7 * c / maxE, color: hot ? css('--seq-2') : css('--grid'), opacity: hot ? 0.55 : 0.35, curveness: 0.12 } };
+            lineStyle: { width: 0.5 + (phone ? 4 : 7) * c / maxE, color: hot ? css('--seq-2') : css('--grid'), opacity: hot ? 0.55 : 0.35, curveness: 0.12 } };
         });
         return {
-          height: narrow() ? 420 : 560,
+          height,
           option: {
             ...base(),
             tooltip: { ...base().tooltip, formatter: p => p.dataType === 'edge'
@@ -212,9 +221,9 @@ export const TABS = {
                 `<br>${esc(name(p.data.target))} → ${esc(name(p.data.source))}: ${full(pair[p.data.target + '>' + p.data.source] || 0)}`)
               : tip(full(p.data.value), `times ${p.data.name} is named by others`) },
             series: [{
-              type: 'graph', layout: 'force', roam: false, draggable: !narrow(), data: nodes, links,
-              force: { repulsion: 450, edgeLength: [60, 180], gravity: 0.15, friction: 0.2 },
-              emphasis: { focus: 'adjacency', lineStyle: { opacity: 0.9 } }, labelLayout: { hideOverlap: true },
+              type: 'graph', layout: 'none', roam: false, draggable: !phone, data: nodes, links,
+              left: phone ? 20 : 30, right: phone ? 20 : 30, top: phone ? 20 : 30, bottom: phone ? 20 : 30,
+              emphasis: { focus: 'adjacency', lineStyle: { opacity: 0.9 } }, labelLayout: { hideOverlap: false },
             }],
           },
           onClick: p => { if (p.dataType === 'node' && ps.includes(p.data.id)) toggle(p.data.id); },
@@ -329,150 +338,163 @@ export const TABS = {
         }
         return weekly(list, perHermitSeries(list, l => countByWeek(l, v => sum(Object.values(v.m), x => x)), 'Mentions'), { whole: true });
       } });
-    const split = all.filter(v => v.sp);
-    if (split.length) {
-      const heard = {};   // "guest>host" -> [seconds the guest talks in the host's episodes, episodes]
-      for (const v of split) for (const [k, t] of Object.entries(v.sp))
-        if (k !== v.h && H[k] && t >= 20) { const x = heard[k + '>' + v.h] ??= [0, 0]; x[0] += t; x[1]++; }
-      card(el, { title: state.sel.length ? `Where ${state.sel.length === 1 ? name(state.sel[0]) + ' is' : 'they are'} heard, and who’s heard with them` : 'Heard in each other’s episodes',
-        sub: `Minutes one Hermit talks in another’s episodes, told apart by their voices · ${full(split.length)} of ${full(all.length)} episodes split by voice so far`,
-        build: () => hbar(Object.entries(heard).filter(([k]) => !sel.size || k.split('>').some(s => sel.has(s))).map(([k, [t, n]]) => {
-          const [a, b] = k.split('>');
-          return { name: `${name(a)} in ${name(b)}’s`, slug: a, value: Math.round(t / 60), extra: `<br>in ${n} episode${n === 1 ? '' : 's'}` };
-        }), { unit: 'minutes', labelWidth: 200 }) });
-
-      const social = {};   // host -> [seconds other Hermits talk, seconds of all speech, {guest: seconds}]
-      for (const v of split) {
-        const x = social[v.h] ??= [0, 0, {}];
-        for (const [k, t] of Object.entries(v.sp)) {
-          x[1] += t;
-          if (k !== v.h && H[k]) { x[0] += t; x[2][k] = (x[2][k] || 0) + t; }
-        }
-      }
-      card(el, { title: 'How social their episodes are', sub: 'Share of the talking in each Hermit’s own episodes that’s other Hermits',
-        build: () => hbar(scope().filter(s => social[s]?.[1]).map(s => {
-          const [o, t, by] = social[s], top = Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 3);
-          return { name: name(s), slug: s, value: 100 * o / t,
-            extra: top.length ? '<br>Heard most: ' + top.map(([k, x]) => `${esc(name(k))} ${Math.round(x / 60)} min`).join(', ') : '' };
-        }), { unit: '%', decimals: 0, avg: true }) });
-
-      const talk = {}, sw = {};   // "a+b" -> [a's words, b's words, episodes] talking to each other; "a+b" -> [switches, episodes]
-      for (const v of split) {
-        for (const [k, [a, b]] of Object.entries(v.cv || {})) { const x = talk[k] ??= [0, 0, 0]; x[0] += a; x[1] += b; x[2]++; }
-        for (const [k, n] of Object.entries(v.sw || {})) { const x = sw[k] ??= [0, 0]; x[0] += n; x[1]++; }
-      }
-      const mine = k => !sel.size || k.split('+').some(s => sel.has(s));
-      const duo = (a, b) => `${name(a)} & ${name(b)}`;
-      card(el, { title: 'Who carries the conversation', wide: true,
-        sub: 'Each one’s share of the words when two Hermits are talking to each other (within half a minute of one answering the other) · the pairs who talk together most',
-        build: () => {
-          const rows = Object.entries(talk).filter(([k]) => mine(k) && k.split('+').every(s => H[s])).sort((x, y) => y[1][0] + y[1][1] - x[1][0] - x[1][1]).slice(0, 15)
-            .map(([k, [ta, tb, n]]) => {
-              let [a, b] = k.split('+');
-              if (sel.size ? sel.has(b) && !sel.has(a) : tb > ta) { [a, b] = [b, a]; [ta, tb] = [tb, ta]; }
-              return { a, b, pa: 100 * ta / (ta + tb), words: ta + tb, n };
-            });
-          if (!rows.length) return null;
-          const fill = [css('--s1'), css('--s2')];
-          const series = [0, 1].map(i => ({
-            type: 'bar', stack: 'share', barMaxWidth: 18,
-            data: rows.map(r => ({ value: +(i ? 100 - r.pa : r.pa).toFixed(1), who: i ? r.b : r.a, r })),
-            itemStyle: { color: fill[i], borderRadius: i ? [0, 4, 4, 0] : [4, 0, 0, 4] },
-            label: { show: true, color: '#fff', fontSize: 11, fontWeight: 600,
-              formatter: p => p.value >= 18 ? `${name(p.data.who)} ${Math.round(p.value)}%` : `${Math.round(p.value)}%` },
-          }));
-          return {
-            height: rows.length * 30 + 40,
-            option: {
-              ...base(),
-              grid: { ...base().grid, left: 16, top: 8, right: 16 },
-              tooltip: { ...base().tooltip, trigger: 'item', formatter: p => tip(`${Math.round(p.value)}%`, `${name(p.data.who)}’s share`,
-                `<br>${full(p.data.r.words)} words between them, in ${p.data.r.n} episode${p.data.r.n === 1 ? '' : 's'}`) },
-              xAxis: axis({ type: 'value', max: 100, axisLabel: { show: false }, splitLine: { show: false } }),
-              yAxis: axis({ type: 'category', inverse: true, data: rows.map(r => duo(r.a, r.b)), axisLine: { show: false },
-                axisLabel: { color: css('--ink-2'), width: 200, overflow: 'truncate', ellipsis: '…' } }),
-              series,
-            },
-            onClick: p => toggle(p.data.who),
-            table: { cols: [{ k: 'pair', label: 'Pair' }, { k: 'sa', label: 'First', n: true, f: v => v.toFixed(0) + '%' },
-              { k: 'sb', label: 'Second', n: true, f: v => v.toFixed(0) + '%' }, { k: 'words', label: 'Words', n: true, f: full }],
-              rows: rows.map(r => ({ pair: duo(r.a, r.b), sa: r.pa, sb: 100 - r.pa, words: r.words })) },
-          };
-        } });
-      card(el, { title: 'Best double acts', sub: 'Times the talking passes back and forth between two Hermits: one answering the other within a few seconds',
-        build: () => hbar(Object.entries(sw).filter(([k]) => mine(k) && k.split('+').every(s => H[s])).map(([k, [n, e]]) => {
-          const [a, b] = k.split('+');
-          return { name: duo(a, b), slug: sel.has(b) ? b : a, value: n, extra: `<br>in ${e} episode${e === 1 ? '' : 's'}` };
-        }), { unit: 'back-and-forths', labelWidth: 200 }) });
-
-      const guest = {};   // Hermit -> [seconds talking in other Hermits' episodes, {host: true}]
-      for (const v of split) for (const [k, t] of Object.entries(v.sp))
-        if (k !== v.h && H[k] && t >= 20) { const x = guest[k] ??= [0, new Set()]; x[0] += t; x[1].add(v.h); }
-      card(el, { title: 'Best guests', sub: 'Minutes each Hermit talks in other Hermits’ episodes',
-        build: () => hbar(scope().filter(s => guest[s]).map(s => ({ name: name(s), slug: s, value: Math.round(guest[s][0] / 60),
-          extra: `<br>in ${guest[s][1].size} Hermit${guest[s][1].size === 1 ? '’s' : 's’'} episodes` })), { unit: 'minutes' }) });
-
-      if (state.sel.length === 1) {
-        const me = state.sel[0], tw = talksWith(me, split);
-        const pals = Object.keys(tw).filter(s => H[s] && tw[s].sw).sort((a, b) => tw[b].sw - tw[a].sw);
-        card(el, { title: `Who ${name(me)} talks with`, sub: `Back-and-forths with each Hermit, in anyone’s episodes · hover for ${name(me)}’s share of the talking`,
-          build: () => hbar(pals.map(s => ({ name: name(s), slug: s, value: tw[s].sw,
-            extra: `<br>${name(me)} says ${Math.round(100 * tw[s].mine / ((tw[s].mine + tw[s].theirs) || 1))}% of the words between them` })),
-          { unit: 'back-and-forths' }) });
-        card(el, { title: `Who ${name(me)} talks with, week by week`, sub: 'Back-and-forths per week with their three most frequent partners',
-          build: () => weekly(split, pals.slice(0, 3).map((s, i) => {
-            const k = [me, s].sort().join('+');
-            return { name: name(s), color: css(`--s${i + 1}`), data: countByWeek(split, v => v.sw?.[k] || 0) };
-          })) });
-      }
-
-      const was = (then || []).filter(v => v.sp);
-      if (was.length) {
-        const shareOf = l => { const o = {}; for (const v of l) { const x = o[v.h] ??= [0, 0];
-          for (const [k, t] of Object.entries(v.sp)) { x[1] += t; if (k !== v.h && H[k]) x[0] += t; } } return o; };
-        const now = shareOf(split), prev = shareOf(was);
-        card(el, { title: `How social, ${state.coll} vs ${before.name}`, wide: true,
-          sub: `Share of the talking in each Hermit’s own episodes that’s other Hermits · ${full(was.length)} ${before.name} episodes split by voice`,
-          build: () => {
-            const hs = scope().filter(s => now[s]?.[1] && prev[s]?.[1]).sort((a, b) => now[b][0] / now[b][1] - now[a][0] / now[a][1]);
-            if (!hs.length) return null;
-            const pct = (o, s) => +(100 * o[s][0] / o[s][1]).toFixed(1);
-            return {
-              height: hs.length * 34 + 60,
-              option: {
-                ...base(),
-                legend: { top: 0, textStyle: { color: css('--ink-2') } },
-                grid: { ...base().grid, left: 16, top: 32, right: 24 },
-                tooltip: { ...base().tooltip, trigger: 'axis', axisPointer: { type: 'shadow' },
-                  formatter: ps => tip(ps[0].name, '', ps.map(p => `<br>${esc(p.seriesName)}: ${p.value}%`).join('')) },
-                xAxis: axis({ type: 'value', axisLabel: { color: css('--muted'), formatter: '{value}%' }, splitLine: { lineStyle: { color: css('--grid') } } }),
-                yAxis: axis({ type: 'category', inverse: true, data: hs.map(name), axisLine: { show: false }, axisLabel: { color: css('--ink-2') } }),
-                series: [[state.coll, now, '--s1'], [before.name, prev, '--s2']].map(([n, o, c]) => ({ name: n, type: 'bar', barMaxWidth: 10,
-                  data: hs.map(s => pct(o, s)), itemStyle: { color: css(c), borderRadius: [0, 3, 3, 0] } })),
-              },
-              onClick: p => toggle(hs[p.dataIndex]),
-              table: { cols: [{ k: 'n', label: 'Hermit' }, { k: 'a', label: state.coll, n: true, f: v => v.toFixed(0) + '%' }, { k: 'b', label: before.name, n: true, f: v => v.toFixed(0) + '%' }],
-                rows: hs.map(s => ({ n: name(s), a: pct(now, s), b: pct(prev, s) })) },
-            };
-          } });
-        const swOf = l => { const o = {}; for (const v of l) for (const [k, n] of Object.entries(v.sw || {})) o[k] = (o[k] || 0) + n; return o; };
-        const swNow = swOf(split), swPrev = swOf(was);
-        // Per 100 episodes split by voice, so a longer season doesn't win on length.
-        const per = (n, l) => 100 * n / l.length;
-        card(el, { title: 'New double acts', sub: `Pairs talking far more this season than in ${before.name} · back-and-forths per 100 episodes`,
-          build: () => hbar(Object.entries(swNow).filter(([k]) => mine(k) && k.split('+').every(s => H[s])).map(([k, n]) => {
-            const [a, b] = k.split('+'), p = swPrev[k] || 0;
-            return { name: duo(a, b), slug: sel.has(b) ? b : a, value: per(n, split) - per(p, was),
-              extra: `<br>${per(n, split).toFixed(0)} per 100 episodes this season, ${per(p, was).toFixed(0)} in ${before.name}` };
-          }), { unit: 'more per 100 episodes', decimals: 0, labelWidth: 200 }) });
-      }
-    }
     card(el, { title: 'Named in episode titles', sub: 'Episodes whose title names another Hermit — usually a collab or a prank',
       build: () => {
         const c = {};
         for (const v of list) for (const s of v.tm) c[s] = (c[s] || 0) + 1;
         return hbar(Object.entries(c).filter(([s]) => H[s]).map(([s, value]) => ({ name: name(s), slug: s, value })), { unit: 'episodes' });
       } });
+  },
+
+  async conversations(token) {
+    const split = VIDEOS.filter(v => v.sp), sel = new Set(state.sel);
+    // The season before, to compare with when both are split by voice.
+    const before = split.length ? lastSeason() : null;
+    const then = before ? await seasonVideos(before).catch(() => null) : null;
+    const el = reset('conversations-cards', token);
+    if (!el) return;
+    if (!split.length) {
+      const others = META.seasons.filter(x => voiceSplit(x.name));
+      card(el, { title: 'Who talks with whom', wide: true, sub: `${state.coll} hasn’t been split by voice: its captions don’t say who’s speaking`,
+        build: () => ({ html: `<p>Seasons where every voice has been told apart: ${others.map(x =>
+          `<a href="${esc(urlFor({ coll: x.name, sel: [], ep: null }))}">${esc(x.name)}</a>`).join(', ') || 'none yet'}.</p>` }) });
+      return;
+    }
+    const heard = {};   // "guest>host" -> [seconds the guest talks in the host's episodes, episodes]
+    for (const v of split) for (const [k, t] of Object.entries(v.sp))
+      if (k !== v.h && H[k] && t >= 20) { const x = heard[k + '>' + v.h] ??= [0, 0]; x[0] += t; x[1]++; }
+    card(el, { title: state.sel.length ? `Where ${state.sel.length === 1 ? name(state.sel[0]) + ' is' : 'they are'} heard, and who’s heard with them` : 'Heard in each other’s episodes',
+      sub: `Minutes one Hermit talks in another’s episodes, told apart by their voices · ${full(split.length)} of ${full(VIDEOS.length)} episodes split by voice so far`,
+      build: () => hbar(Object.entries(heard).filter(([k]) => !sel.size || k.split('>').some(s => sel.has(s))).map(([k, [t, n]]) => {
+        const [a, b] = k.split('>');
+        return { name: `${name(a)} in ${name(b)}’s`, slug: a, value: Math.round(t / 60), extra: `<br>in ${n} episode${n === 1 ? '' : 's'}` };
+      }), { unit: 'minutes', labelWidth: 200 }) });
+
+    const social = {};   // host -> [seconds other Hermits talk, seconds of all speech, {guest: seconds}]
+    for (const v of split) {
+      const x = social[v.h] ??= [0, 0, {}];
+      for (const [k, t] of Object.entries(v.sp)) {
+        x[1] += t;
+        if (k !== v.h && H[k]) { x[0] += t; x[2][k] = (x[2][k] || 0) + t; }
+      }
+    }
+    card(el, { title: 'How social their episodes are', sub: 'Share of the talking in each Hermit’s own episodes that’s other Hermits',
+      build: () => hbar(present().filter(s => social[s]?.[1]).map(s => {
+        const [o, t, by] = social[s], top = Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 3);
+        return { name: name(s), slug: s, value: 100 * o / t,
+          extra: top.length ? '<br>Heard most: ' + top.map(([k, x]) => `${esc(name(k))} ${Math.round(x / 60)} min`).join(', ') : '' };
+      }), { unit: '%', decimals: 0, avg: true, rank: true }) });
+
+    const talk = {}, sw = {};   // "a+b" -> [a's words, b's words, episodes] talking to each other; "a+b" -> [switches, episodes]
+    for (const v of split) {
+      for (const [k, [a, b]] of Object.entries(v.cv || {})) { const x = talk[k] ??= [0, 0, 0]; x[0] += a; x[1] += b; x[2]++; }
+      for (const [k, n] of Object.entries(v.sw || {})) { const x = sw[k] ??= [0, 0]; x[0] += n; x[1]++; }
+    }
+    const mine = k => !sel.size || k.split('+').some(s => sel.has(s));
+    const duo = (a, b) => `${name(a)} & ${name(b)}`;
+    card(el, { title: 'Who carries the conversation', wide: true,
+      sub: 'Each one’s share of the words when two Hermits are talking to each other (within half a minute of one answering the other) · the pairs who talk together most',
+      build: () => {
+        const rows = Object.entries(talk).filter(([k]) => mine(k) && k.split('+').every(s => H[s])).sort((x, y) => y[1][0] + y[1][1] - x[1][0] - x[1][1]).slice(0, 15)
+          .map(([k, [ta, tb, n]]) => {
+            let [a, b] = k.split('+');
+            if (sel.size ? sel.has(b) && !sel.has(a) : tb > ta) { [a, b] = [b, a]; [ta, tb] = [tb, ta]; }
+            return { a, b, pa: 100 * ta / (ta + tb), words: ta + tb, n };
+          });
+        if (!rows.length) return null;
+        const fill = [css('--s1'), css('--s2')];
+        const series = [0, 1].map(i => ({
+          type: 'bar', stack: 'share', barMaxWidth: 18,
+          data: rows.map(r => ({ value: +(i ? 100 - r.pa : r.pa).toFixed(1), who: i ? r.b : r.a, r })),
+          itemStyle: { color: fill[i], borderRadius: i ? [0, 4, 4, 0] : [4, 0, 0, 4] },
+          label: { show: true, color: inkOnHex(fill[i]), fontSize: 11, fontWeight: 600,
+            formatter: p => p.value >= 18 ? `${name(p.data.who)} ${Math.round(p.value)}%` : `${Math.round(p.value)}%` },
+        }));
+        return {
+          height: rows.length * 30 + 40,
+          option: {
+            ...base(),
+            grid: { ...base().grid, left: 16, top: 8, right: 16 },
+            tooltip: { ...base().tooltip, trigger: 'item', formatter: p => tip(`${Math.round(p.value)}%`, `${name(p.data.who)}’s share`,
+              `<br>${full(p.data.r.words)} words between them, in ${p.data.r.n} episode${p.data.r.n === 1 ? '' : 's'}`) },
+            xAxis: axis({ type: 'value', max: 100, axisLabel: { show: false }, splitLine: { show: false } }),
+            yAxis: axis({ type: 'category', inverse: true, data: rows.map(r => duo(r.a, r.b)), axisLine: { show: false },
+              axisLabel: { color: css('--ink-2'), width: 200, overflow: 'truncate', ellipsis: '…' } }),
+            series,
+          },
+          onClick: p => toggle(p.data.who),
+          table: { cols: [{ k: 'pair', label: 'Pair' }, { k: 'sa', label: 'First', n: true, f: v => v.toFixed(0) + '%' },
+            { k: 'sb', label: 'Second', n: true, f: v => v.toFixed(0) + '%' }, { k: 'words', label: 'Words', n: true, f: full }],
+            rows: rows.map(r => ({ pair: duo(r.a, r.b), sa: r.pa, sb: 100 - r.pa, words: r.words })) },
+        };
+      } });
+    card(el, { title: 'Best double acts', sub: 'Times the talking passes back and forth between two Hermits: one answering the other within a few seconds',
+      build: () => hbar(Object.entries(sw).filter(([k]) => mine(k) && k.split('+').every(s => H[s])).map(([k, [n, e]]) => {
+        const [a, b] = k.split('+');
+        return { name: duo(a, b), slug: sel.has(b) ? b : a, value: n, extra: `<br>in ${e} episode${e === 1 ? '' : 's'}` };
+      }), { unit: 'back-and-forths', labelWidth: 200 }) });
+
+    const guest = {};   // Hermit -> [seconds talking in other Hermits' episodes, {host: true}]
+    for (const v of split) for (const [k, t] of Object.entries(v.sp))
+      if (k !== v.h && H[k] && t >= 20) { const x = guest[k] ??= [0, new Set()]; x[0] += t; x[1].add(v.h); }
+    card(el, { title: 'Best guests', sub: 'Minutes each Hermit talks in other Hermits’ episodes',
+      build: () => hbar(present().filter(s => guest[s]).map(s => ({ name: name(s), slug: s, value: Math.round(guest[s][0] / 60),
+        extra: `<br>in ${guest[s][1].size} Hermit${guest[s][1].size === 1 ? '’s' : 's’'} episodes` })), { unit: 'minutes', rank: true }) });
+
+    if (state.sel.length === 1) {
+      const me = state.sel[0], tw = talksWith(me, split);
+      const pals = Object.keys(tw).filter(s => H[s] && tw[s].sw).sort((a, b) => tw[b].sw - tw[a].sw);
+      card(el, { title: `Who ${name(me)} talks with`, sub: `Back-and-forths with each Hermit, in anyone’s episodes · hover for ${name(me)}’s share of the talking`,
+        build: () => hbar(pals.map(s => ({ name: name(s), slug: s, value: tw[s].sw,
+          extra: `<br>${name(me)} says ${Math.round(100 * tw[s].mine / ((tw[s].mine + tw[s].theirs) || 1))}% of the words between them` })),
+        { unit: 'back-and-forths' }) });
+      card(el, { title: `Who ${name(me)} talks with, week by week`, sub: 'Back-and-forths per week with their three most frequent partners',
+        build: () => weekly(split, pals.slice(0, 3).map((s, i) => {
+          const k = [me, s].sort().join('+');
+          return { name: name(s), color: css(`--s${i + 1}`), data: countByWeek(split, v => v.sw?.[k] || 0) };
+        })) });
+    }
+
+    const was = (then || []).filter(v => v.sp);
+    if (was.length) {
+      const shareOf = l => { const o = {}; for (const v of l) { const x = o[v.h] ??= [0, 0];
+        for (const [k, t] of Object.entries(v.sp)) { x[1] += t; if (k !== v.h && H[k]) x[0] += t; } } return o; };
+      const now = shareOf(split), prev = shareOf(was);
+      card(el, { title: `How social, ${state.coll} vs ${before.name}`, wide: true,
+        sub: `Share of the talking in each Hermit’s own episodes that’s other Hermits · ${full(was.length)} ${before.name} episodes split by voice`,
+        build: () => {
+          const hs = scope().filter(s => now[s]?.[1] && prev[s]?.[1]).sort((a, b) => now[b][0] / now[b][1] - now[a][0] / now[a][1]);
+          if (!hs.length) return null;
+          const pct = (o, s) => +(100 * o[s][0] / o[s][1]).toFixed(1);
+          return {
+            height: hs.length * 34 + 60,
+            option: {
+              ...base(),
+              legend: { top: 0, textStyle: { color: css('--ink-2') } },
+              grid: { ...base().grid, left: 16, top: 32, right: 24 },
+              tooltip: { ...base().tooltip, trigger: 'axis', axisPointer: { type: 'shadow' },
+                formatter: ps => tip(ps[0].name, '', ps.map(p => `<br>${esc(p.seriesName)}: ${p.value}%`).join('')) },
+              xAxis: axis({ type: 'value', axisLabel: { color: css('--muted'), formatter: '{value}%' }, splitLine: { lineStyle: { color: css('--grid') } } }),
+              yAxis: faceAxis(hs.map(name), hs),
+              series: [[state.coll, now, '--s1'], [before.name, prev, '--s2']].map(([n, o, c]) => ({ name: n, type: 'bar', barMaxWidth: 10,
+                data: hs.map(s => pct(o, s)), itemStyle: { color: css(c), borderRadius: [0, 3, 3, 0] } })),
+            },
+            onClick: p => toggle(hs[p.dataIndex]),
+            table: { cols: [{ k: 'n', label: 'Hermit' }, { k: 'a', label: state.coll, n: true, f: v => v.toFixed(0) + '%' }, { k: 'b', label: before.name, n: true, f: v => v.toFixed(0) + '%' }],
+              rows: hs.map(s => ({ n: name(s), a: pct(now, s), b: pct(prev, s) })) },
+          };
+        } });
+      const swOf = l => { const o = {}; for (const v of l) for (const [k, n] of Object.entries(v.sw || {})) o[k] = (o[k] || 0) + n; return o; };
+      const swNow = swOf(split), swPrev = swOf(was);
+      // Per 100 episodes split by voice, so a longer season doesn't win on length.
+      const per = (n, l) => 100 * n / l.length;
+      card(el, { title: 'New double acts', sub: `Pairs talking far more this season than in ${before.name} · back-and-forths per 100 episodes`,
+        build: () => hbar(Object.entries(swNow).filter(([k]) => mine(k) && k.split('+').every(s => H[s])).map(([k, n]) => {
+          const [a, b] = k.split('+'), p = swPrev[k] || 0;
+          return { name: duo(a, b), slug: sel.has(b) ? b : a, value: per(n, split) - per(p, was),
+            extra: `<br>${per(n, split).toFixed(0)} per 100 episodes this season, ${per(p, was).toFixed(0)} in ${before.name}` };
+        }), { unit: 'more per 100 episodes', decimals: 0, labelWidth: 200 }) });
+    }
   },
 
   async speech(token) {
@@ -482,20 +504,20 @@ export const TABS = {
     card(el, { title: 'Speaking pace', sub: VIDEOS.some(v => v.os != null)
       ? 'Words per minute of their own episodes, leaving out the time other Hermits are talking (silence and music count, so it’s lower than conversation pace)'
       : 'Words per minute of footage (silence and music count, so it’s lower than conversation pace)',
-      build: () => hbar(pick(m, 'wpm'), { unit: 'words / min', decimals: 0, zoom: true, avg: true }) });
+      build: () => hbar(pick(m, 'wpm'), { unit: 'words / min', decimals: 0, zoom: true, avg: true, rank: true }) });
     card(el, { title: 'Vocabulary richness', sub: 'Different words per 100, averaged over every 500-word stretch (fair across episode lengths)',
-      build: () => hbar(pick(m, 'richness'), { unit: 'per 100 words', decimals: 1, zoom: true, avg: true }) });
+      build: () => hbar(pick(m, 'richness'), { unit: 'per 100 words', decimals: 1, zoom: true, avg: true, rank: true }) });
     card(el, { title: 'Filler words', sub: 'Um, uh, like, you know, I mean, basically… per 1,000 words',
-      build: () => hbar(pick(m, 'fillers'), { unit: 'per 1,000 words', decimals: 1, avg: true }) });
+      build: () => hbar(pick(m, 'fillers'), { unit: 'per 1,000 words', decimals: 1, avg: true, rank: true }) });
     card(el, { title: 'Which fillers', sub: 'Most-used filler words in the selected episodes',
       build: () => hbar(Object.entries(lexTotals(list, 'Fillers')).map(([name, value]) => ({ name, value })), { unit: 'times', onSlug: false }) });
     card(el, { title: 'Exclamations', sub: 'Oh no, wow, let’s go… per 1,000 words',
-      build: () => hbar(scope().filter(s => m[s]).map(s => {
-        const l = list.filter(v => v.h === s), n = sum(Object.values(lexTotals(l, 'Exclamations')), x => x);
+      build: () => hbar(present().map(s => {
+        const l = VIDEOS.filter(v => v.h === s), n = sum(Object.values(lexTotals(l, 'Exclamations')), x => x);
         return { name: name(s), slug: s, value: m[s].ownWords ? 1000 * n / m[s].ownWords : 0 };
-      }), { unit: 'per 1,000 words', decimals: 1, avg: true }) });
+      }), { unit: 'per 1,000 words', decimals: 1, avg: true, rank: true }) });
     card(el, { title: 'Laughter', sub: 'Times the captions mark [Laughter], per hour of footage',
-      build: () => hbar(pick(m, 'laughs'), { unit: 'per hour', decimals: 1, avg: true }) });
+      build: () => hbar(pick(m, 'laughs'), { unit: 'per hour', decimals: 1, avg: true, rank: true }) });
 
     if (comparing()) {
       card(el, { title: 'Profile', sub: 'Each axis scaled to the highest Hermit this season', height: 400,
@@ -548,7 +570,8 @@ export const TABS = {
         tooltip: { ...base().tooltip, trigger: 'item', formatter: p => { const v = p.data.v; return tip(full(yf(v)) + ' ' + yName, `· ${H[v.h].short}`, `<br>${esc(v.t)}<br><span class="muted">${esc(v.d)} · ${Math.round(v.dur / 60)} min</span>`); } },
         xAxis: axis({ type: xType, name: xName, nameLocation: 'middle', nameGap: 28, nameTextStyle: { color: css('--muted') }, splitLine: { show: xType !== 'time', lineStyle: { color: css('--grid') } } }),
         yAxis: axis({ type: yType, name: yName, nameTextStyle: { color: css('--muted'), align: 'left' }, axisLabel: { color: css('--muted'), formatter: v => fmt(v) } }),
-        series: groups.map(([s, l]) => ({
+        series: groups.map(([s, l], i) => ({
+          ...(xType === 'time' && !i ? viewsMark() : {}),
           type: 'scatter', name: s ? name(s) : 'Episodes', symbolSize: 6,
           itemStyle: { color: s ? color(s) : css('--s1'), opacity: groups.length > 1 ? 0.65 : 0.45 },
           emphasis: { itemStyle: { opacity: 1, borderColor: css('--ink'), borderWidth: 1 } },
@@ -557,12 +580,32 @@ export const TABS = {
       },
       onClick: p => openEpisode(p.data.v.id),
     });
-    card(el, { title: 'Views by upload date', sub: 'Each dot is an episode · click one for its page · log scale · recent episodes are still collecting views', build: () => list.length ? scatter(v => v.d, 'time', '', v => v.v, 'views', 'log') : null });
+    card(el, { title: 'Views by upload date', sub: 'Each dot is an episode · click one for its page · log scale · recent episodes are still collecting views' + viewsNote(), build: () => list.length ? scatter(v => v.d, 'time', '', v => v.v, 'views', 'log') : null });
     card(el, { title: 'Views by episode length', sub: 'Do longer episodes get more views? · log scale', build: () => list.length ? scatter(v => Math.round(v.dur / 60), 'value', 'minutes', v => v.v, 'views', 'log') : null });
     card(el, { title: 'Episode length by episode number', sub: 'Minutes, as the season goes on', build: () => list.length ? scatter(v => v.ep, 'value', 'episode', v => Math.round(v.dur / 60), 'minutes') : null });
-    card(el, { title: 'Likes per 1,000 views', sub: 'How much viewers liked each episode, relative to its reach',
-      build: () => list.length ? scatter(v => v.d, 'time', '', v => v.v && v.l != null ? +(1000 * v.l / v.v).toFixed(1) : null, 'likes / 1k views') : null });
-    card(el, { title: 'Every episode', wide: true, sub: 'Click a column to sort; a title opens that episode’s stats',
+    card(el, { title: 'Likes per 1,000 views', sub: 'How much viewers liked each episode, relative to its reach' + (viewsChanged() ? ' · the drop is YouTube counting more views, not fewer likes' : ''),
+      build: () => list.length ? scatter(v => v.d, 'time', '', v => { const r = likeRate(v); return r == null ? null : +r.toFixed(1); }, 'likes / 1k views') : null });
+    if (narrow()) {      // twelve columns don't fit a phone: a list, with its own sort
+      const sorts = { Newest: v => v.d || '', 'Most viewed': v => v.v || 0, Longest: v => v.dur, 'Most words a minute': v => v.wpm || 0,
+        'Most Hermits named': v => sum(Object.values(v.m), x => x) };
+      const by = document.createElement('select');
+      by.setAttribute('aria-label', 'Sort by');
+      by.innerHTML = Object.keys(sorts).map(k => `<option>${esc(words4(k))}</option>`).join('');
+      const holder = document.createElement('div');
+      const draw = () => {
+        const f = Object.values(sorts)[by.selectedIndex], ul = document.createElement('ul');
+        ul.className = 'news-list';
+        ul.innerHTML = [...list].sort((a, b) => { const x = f(a), y = f(b); return x < y ? 1 : x > y ? -1 : 0; }).map(v => {
+          const named = sum(Object.values(v.m), x => x);
+          return `<li>${H[v.h].avatar ? `<img src="${esc(H[v.h].avatar)}" alt="${esc(name(v.h))}" loading="lazy">` : '<span class="dot"></span>'}<div><a href="${esc(epHref(v.id))}">${esc(v.t)}</a>
+            <div class="muted small">${esc(longDate(v.d))} · ${Math.round(v.dur / 60)} min · ${fmt(v.v)} views<br>${v.wpm ? Math.round(v.wpm) : '—'} words a minute · names others ${full(named)} time${named === 1 ? '' : 's'}</div></div></li>`;
+        }).join('');
+        holder.replaceChildren(pageList(ul, 25));
+      };
+      by.onchange = draw;
+      draw();
+      card(el, { title: 'Every episode', wide: true, sub: 'Tap one for its stats', tools: [by], build: () => ({ node: holder }) });
+    } else card(el, { title: 'Every episode', wide: true, sub: 'Click a column to sort; a title opens that episode’s stats',
       build: () => ({ tableOnly: true, table: {
         cols: [{ k: 'hermit', label: 'Hermit' }, { k: 'd', label: 'Date', nowrap: true, f: v => v ? longDate(v) : '' }, { k: 't', label: 'Title', link: r => epHref(r.id), internal: true },
           { k: 'watch', label: '', link: r => ytUrl(r.id), f: () => 'Watch' },
@@ -574,114 +617,8 @@ export const TABS = {
         }) } }) });
   },
 
-  async search(token) {
-    const input = $('#search-input'), where = $('#search-where');
-    input.value = state.search;
-    where.hidden = !VIDEOS.some(v => v.sp);      // "as a guest" needs episodes split by voice
-    where.value = state.guest && !where.hidden ? 'guest' : '';
-    where.onchange = () => { state.guest = where.value === 'guest'; update(); };
-    const guest = !where.hidden && state.guest;
-    const fixes = season().respell ?? {};   // transcripts have the name corrected, so a search for the old spelling must be too
-    const asked = state.search.split(',').map(p => tokenize(p).map(t => t.replace(/^[^']+/, w => fixes[w] ?? w)))
-      .filter(p => p.length);
-    const phrases = asked.slice(0, MAX_COMPARE);
-    $('#search-examples').hidden = !!phrases.length;
-    searchBusy(null);
-    if (!phrases.length) return catchphraseBoard(token);
-    // The selected Hermits' episodes, and others' episodes they're heard in (once those are split by voice).
-    const sc = new Set(scope());
-    const list = searchList(guest);
-    const slugs = [...new Set(list.map(v => v.h))];
-    let loaded = 0;
-    const progress = () => searchBusy(loaded < slugs.length
-      ? `Loading transcripts… ${loaded} of ${slugs.length} ${people()}` : `Searching ${full(list.length)} episodes…`);
-    progress();
-    let docs;
-    try {
-      docs = Object.fromEntries(await Promise.all(slugs.map(async s => {
-        const d = await transcripts(s);
-        loaded++;
-        if (token === renderToken) progress();
-        return [s, d];
-      })));
-      await new Promise(r => setTimeout(r, 20));    // let the status paint before the synchronous count
-    } catch (e) {
-      if (token === renderToken) searchBusy(null);
-      throw e;
-    }
-    const el = reset('search-cards', token);
-    if (!el) return;
-    searchBusy(null);
-    const labels = phrases.map(p => p.join(' '));
-    const hits = [];       // {v, start, text, i, who, n}: `who` said it, in v's episode
-    const said = phrases.map(() => ({}));     // per phrase: speaker -> times
-    for (const v of list) {
-      for (const [start, text, who = v.h] of docs[v.h]?.[v.id] || []) {
-        if (!sc.has(who) || (guest && who === v.h)) continue;
-        const toks = tokenize(text);
-        phrases.forEach((p, i) => {
-          const n = countPhrase(toks, p);
-          if (n) { said[i][who] = (said[i][who] || 0) + n; hits.push({ v, start, text, i, who, n }); }
-        });
-      }
-    }
-    const pcolor = i => css(`--s${i + 1}`);
-    card(el, { title: 'Times said, by Hermit', sub: (phrases.length > 1 ? labels.map(l => `“${l}”`).join(' · ') : `“${labels[0]}” · per hour of footage in the table`)
-        + (asked.length > phrases.length ? ` · only the first ${MAX_COMPARE} are searched` : ''),
-      build: () => {
-        const g = byHermit(VIDEOS);
-        const rows = [...sc].map(s => {
-          const r = { name: name(s), slug: s, hours: hours(sum(g[s] || [], v => v.dur)) };
-          phrases.forEach((_, i) => { r['p' + i] = said[i][s] || 0; r['r' + i] = r.hours ? r['p' + i] / r.hours : 0; });
-          return r;
-        }).filter(r => phrases.some((_, i) => r['p' + i])).sort((a, b) => b.p0 - a.p0 || (b.p1 || 0) - (a.p1 || 0));
-        if (!rows.length) return { empty: 'Not said in the selected episodes.' };
-        return {
-          height: Math.max(160, rows.length * (phrases.length > 1 ? 34 : 24) + 40),
-          option: {
-            ...base(), legend: phrases.length > 1 ? legend() : undefined,
-            grid: { ...base().grid, top: phrases.length > 1 ? 32 : 16 },
-            tooltip: { ...base().tooltip, trigger: 'axis', axisPointer: { type: 'shadow' },
-              formatter: ps => `<div class="hovercard">${esc(ps[0].name)}` + ps.map(p => `<br><b>${full(p.value)}</b> “${esc(p.seriesName)}”`).join('') + '</div>' },
-            xAxis: axis({ type: 'value', axisLabel: { show: false }, splitLine: { show: false } }),
-            yAxis: axis({ type: 'category', inverse: true, data: rows.map(r => r.name), axisLine: { show: false }, axisLabel: { color: css('--ink-2') } }),
-            series: phrases.map((_, i) => ({ type: 'bar', name: labels[i], barMaxWidth: 12, barGap: '20%',
-              itemStyle: { color: phrases.length > 1 ? pcolor(i) : css('--s1'), borderRadius: [0, 4, 4, 0] },
-              label: { show: true, position: 'right', color: css('--ink-2'), fontSize: 12 },
-              data: rows.map(r => r['p' + i]) })),
-          },
-          onClick: p => toggle(rows[p.dataIndex].slug),
-          table: { cols: [{ k: 'name', label: 'Hermit' }, ...phrases.flatMap((_, i) => [{ k: 'p' + i, label: `“${labels[i]}”`, n: true }, { k: 'r' + i, label: 'per hour', n: true, f: v => v.toFixed(2) }])], rows },
-        };
-      } });
-    card(el, { title: 'Over the season', sub: 'Times said per week',
-      build: () => weekly(list, phrases.map((_, i) => ({ name: labels[i], color: phrases.length > 1 ? pcolor(i) : css('--s1'), data: countByWeek(hits.filter(h => h.i === i).map(h => ({ d: h.v.d, n: h.n })), x => x.n) })), { type: phrases.length > 1 ? 'line' : 'bar', whole: true }) });
-    card(el, { title: 'Every moment', wide: true, sub: `${full(hits.length)} moments${hits.length > 400 ? ' · newest 400 shown' : ''} · click a time to jump straight to it`,
-      build: () => {
-        if (!hits.length) return { empty: 'Not said in the selected episodes.' };
-        hits.sort((a, b) => (b.v.d || '').localeCompare(a.v.d || '') || a.start - b.start);
-        const ul = document.createElement('ul');
-        ul.className = 'kwic';
-        for (const h of hits.slice(0, 400)) {
-          const li = document.createElement('li');
-          const meta = document.createElement('div');
-          meta.className = 'meta';
-          const a = document.createElement('a');
-          a.href = ytUrl(h.v.id, h.start);
-          a.target = '_blank'; a.rel = 'noopener';
-          a.textContent = clock(h.start);
-          const ep = document.createElement('a');
-          ep.href = epHref(h.v.id); ep.textContent = h.v.t; ep.className = 'ep-link';
-          meta.append(`${H[h.who].short}${h.who !== h.v.h ? ` in ${H[h.v.h].short}’s episode` : ''} · ${h.v.d} · `, a, ' · ', ep);
-          const p = document.createElement('div');
-          p.innerHTML = highlight(excerpt(h.text, phrases[h.i]), phrases[h.i]);
-          li.append(meta, p);
-          ul.appendChild(li);
-        }
-        return { node: pageList(ul, 50) };
-      } });
-  },
-
+  search: searchTab,
+  seasons: seasonsTab,
   status: statusPage,
 };
 
@@ -715,7 +652,7 @@ function whatsNew() {
   const face = s => H[s]?.avatar ? `<img src="${esc(H[s].avatar)}" alt="" loading="lazy">` : '<span class="dot"></span>';
   const epList = eps.length ? `<ul class="news-list">${eps.slice(0, 8).map(v => `<li>${face(v.h)}<div><a href="${esc(epHref(v.id))}">${esc(v.t)}</a>
       <div class="muted small">${esc(name(v.h))} · ${esc(longDate(v.d))}</div></div></li>`).join('')}</ul>
-      ${eps.length > 8 ? `<a class="small" href="${esc(hashFor({ tab: 'videos', ep: null }))}">and ${eps.length - 8} more in Videos</a>` : ''}`
+      ${eps.length > 8 ? `<a class="small" href="${esc(urlFor({ tab: 'videos', ep: null }))}">and ${eps.length - 8} more in Videos</a>` : ''}`
     : `<p class="muted small">No episodes from the selected ${people()} in this stretch.</p>`;
   const pairList = firsts.length ? `<ul class="news-list">${firsts.map(([k, [v, c]]) => {
       const [a, b] = k.split('>');
@@ -731,49 +668,18 @@ function whatsNew() {
     <div><h4>Words of the week</h4>${ww}</div></div>` };
 }
 
-/** The episodes a search covers: the selected Hermits' own, and others' they're heard in (once those are split
-    by voice); with `guest`, only the others'. */
-function searchList(guest) {
-  const sc = new Set(scope());
-  return VIDEOS.filter(v => guest ? Object.keys(v.sp || {}).some(s => s !== v.h && sc.has(s))
-    : sc.has(v.h) || Object.keys(v.sp || {}).some(s => sc.has(s)));
-}
-
-/** Start fetching the transcripts a search will need (megabytes) as soon as someone goes to type one. */
-export function prefetchSearch() {
-  if (navigator.connection?.saveData) return;
-  for (const s of new Set(searchList(state.guest).map(v => v.h))) transcripts(s).catch(() => { /* the search will say */ });
-}
-
-/** With nothing searched: each Hermit's top catchphrase, ranked by how many of their episodes it's in. */
-async function catchphraseBoard(token) {
-  const slugs = scope();
-  const docs = await Promise.all(slugs.map(words));
-  const el = reset('search-cards', token);
-  if (!el) return;
-  const eps = byHermit(VIDEOS);
-  const items = slugs.map((s, i) => {
-    const p = docs[i]?.p?.[0], n = eps[s]?.length || 0;
-    return p && n ? { name: `${name(s)}: “${p[0]}”`, slug: s, phrase: p[0], value: 100 * p[3] / n,
-      extra: `<br>in ${p[3]} of ${n} episodes · said ${full(p[2])} times` } : null;
-  }).filter(Boolean);
-  card(el, { title: 'Catchphrase leaderboard', wide: true,
-    sub: 'Each Hermit’s most characteristic phrase and the share of their episodes it’s in · click one to search it',
-    build: () => {
-      const r = hbar(items, { unit: '% of episodes', decimals: 0, onSlug: false, top: 40, labelWidth: 300 });
-      if (!r) return { empty: 'No catchphrases for this selection yet.' };
-      const sorted = [...items].sort((a, b) => b.value - a.value);
-      r.onClick = p => { location.hash = searchHref(sorted[p.dataIndex].phrase, []); };
-      r.table = { cols: [{ k: 'hermit', label: 'Hermit' }, { k: 'phrase', label: 'Catchphrase', link: x => searchHref(x.phrase, []), internal: true },
-        { k: 'value', label: '% of episodes', n: true, f: v => v.toFixed(0) }], rows: sorted.map(x => ({ ...x, hermit: name(x.slug) })) };
-      return r;
-    } });
-}
-
-function searchBusy(msg) {
-  const status = $('#search-status'), btn = $('#search-form button');
-  status.hidden = !msg;
-  status.lastElementChild.textContent = msg || '';
-  btn.disabled = !!msg;
-  btn.textContent = msg ? 'Searching…' : 'Search';
+/** The season's headlines, or the selected Hermit's (two each for two or three of them). The build works them out
+    (hermitstats/summary.py) and has already put them in the page it serves. */
+function drawFacts(facts) {
+  const one = state.sel.length === 1, few = comparing() && !one;
+  const list = one ? facts[state.sel[0]] : few ? state.sel.flatMap(s => (facts[s] || []).slice(0, 2)) : facts[''];
+  const href = f => {
+    const { tab = 'overview', card = null, ep = null, q = '' } = f.to ?? {};
+    return q ? searchHref(q) : urlFor({ tab, card, ep });
+  };
+  $('#facts').innerHTML = (list || []).map(f => {
+    const faces = f.faces.map(s => H[s]?.avatar ? `<img src="${esc(H[s].avatar)}" alt="">` : '').join('');
+    const said = `<span class="faces">${faces}</span><span class="fact"><b>${esc(f.big)}</b> <span>${esc(words4(f.small))}</span></span>`;
+    return `<li>${f.to ? `<a href="${esc(href(f))}">${said}</a>` : said}</li>`;
+  }).join('');
 }

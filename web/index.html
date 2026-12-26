@@ -16,7 +16,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="canonical" href="https://hermit-stats.com/">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%232a78d6'/%3E%3Crect x='3' y='9' width='2' height='4' fill='%23fff'/%3E%3Crect x='7' y='5' width='2' height='8' fill='%23fff'/%3E%3Crect x='11' y='7' width='2' height='6' fill='%23fff'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="/style.css">
 <!-- The theme picked here before, or else the system's, set before anything is drawn (dark without scripts). -->
 <script>
   try { document.documentElement.dataset.theme = localStorage.getItem('theme') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'); } catch (e) { /* storage blocked */ }
@@ -24,34 +24,37 @@
 <!-- Pinned versions with their hashes: a changed file on the CDN doesn't run. -->
 <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js" integrity="sha384-Mx5lkUEQPM1pOJCwFtUICyX45KNojXbkWdYhkKUKsbv391mavbfoAmONbzkgYPzR" crossorigin="anonymous" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/echarts-wordcloud@2.1.0/dist/echarts-wordcloud.min.js" integrity="sha384-U1KEY0DDCF4Dq6Yx1J+EZ5Hnj8X5bMn52OAcJB8C4OiAWeU4iJhJ/Tv5KhTqu8zZ" crossorigin="anonymous" defer></script>
-<script type="module" src="app.js"></script>
-<link rel="modulepreload" href="charts.js">
-<link rel="modulepreload" href="episode.js">
-<link rel="modulepreload" href="share.js">
-<link rel="modulepreload" href="stats.js">
-<link rel="modulepreload" href="status.js">
-<link rel="modulepreload" href="store.js">
-<link rel="modulepreload" href="tabs.js">
-<link rel="modulepreload" href="text.js">
-<link rel="modulepreload" href="util.js">
+<script type="module" src="/app.js"></script>
+<link rel="modulepreload" href="/charts.js">
+<link rel="modulepreload" href="/episode.js">
+<link rel="modulepreload" href="/network.js">
+<link rel="modulepreload" href="/search.js">
+<link rel="modulepreload" href="/seasons.js">
+<link rel="modulepreload" href="/share.js">
+<link rel="modulepreload" href="/stats.js">
+<link rel="modulepreload" href="/status.js">
+<link rel="modulepreload" href="/store.js">
+<link rel="modulepreload" href="/tabs.js">
+<link rel="modulepreload" href="/text.js">
+<link rel="modulepreload" href="/util.js">
 </head>
 <body>
 <header class="top">
+  <img class="banner" src="/hermitcraft-banner.webp" alt="" width="1033" height="215">
   <div class="brand">
-    <img class="banner" src="hermitcraft-banner.webp" alt="Hermitcraft" width="1033" height="215">
-    <h1>Hermit Stats <span class="tag">unofficial fan site</span></h1>
+    <h1><a href="/">Hermit Stats</a> <span class="tag">unofficial fan site</span></h1>
     <p id="summary" class="muted">Loading…</p>
   </div>
-  <button id="theme" class="ghost" type="button" aria-label="Switch between light and dark" title="Switch between light and dark">◐ Theme</button>
+  <button id="theme" class="ghost" type="button" aria-label="Switch between light and dark" title="Switch between light and dark">◐<span class="word"> Theme</span></button>
 </header>
 
 <div id="bar-anchor"></div>
 <div id="bar" class="bar">
 <div class="filters" role="region" aria-label="Filters">
-  <label class="field">Season
-    <select id="collection"></select>
+  <label class="field season"><span class="label">Season</span>
+    <select id="collection" aria-label="Season"></select>
   </label>
-  <div class="field grow">
+  <div class="field grow people">
     <span class="label"><span id="people">Hermits</span> <span class="muted" id="sel-hint">— all of them; pick up to 3 to compare</span></span>
     <div id="hermits" class="chips" role="group" aria-label="Hermits"></div>
     <div id="teams" class="chips teams" role="group" aria-label="Teams" hidden></div>
@@ -62,26 +65,35 @@
   <button role="tab" id="tab-overview" aria-controls="panel-overview" data-tab="overview">Overview</button>
   <button role="tab" id="tab-search" aria-controls="panel-search" data-tab="search">Search</button>
   <button role="tab" id="tab-words" aria-controls="panel-words" data-tab="words">Words</button>
-  <button role="tab" id="tab-interactions" aria-controls="panel-interactions" data-tab="interactions">Interactions</button>
+  <button role="tab" id="tab-mentions" aria-controls="panel-mentions" data-tab="mentions">Mentions</button>
+  <button role="tab" id="tab-conversations" aria-controls="panel-conversations" data-tab="conversations">Conversations</button>
   <button role="tab" id="tab-speech" aria-controls="panel-speech" data-tab="speech">Speech</button>
   <button role="tab" id="tab-videos" aria-controls="panel-videos" data-tab="videos">Videos</button>
+  <button role="tab" id="tab-seasons" aria-controls="panel-seasons" data-tab="seasons">Seasons</button>
 </nav>
 </div>
 
 <main id="main">
   <div id="load-error" class="health warn" role="alert" hidden><b>Couldn’t load this.</b>
     <span>Check your connection, then</span> <button type="button" class="ghost">try again</button></div>
-  <section data-panel="overview" id="panel-overview" role="tabpanel" aria-labelledby="tab-overview">
+  <section data-panel="overview" id="panel-overview" class="on" role="tabpanel" aria-labelledby="tab-overview">
+    <ul id="facts" class="facts" aria-label="Headlines"></ul>
     <div id="tiles" class="tiles"></div>
     <div class="grid" id="overview-cards"></div>
   </section>
   <section data-panel="words" id="panel-words" role="tabpanel" aria-labelledby="tab-words"><div class="grid" id="words-cards"></div></section>
-  <section data-panel="interactions" id="panel-interactions" role="tabpanel" aria-labelledby="tab-interactions"><div class="grid" id="interactions-cards"></div></section>
+  <section data-panel="mentions" id="panel-mentions" role="tabpanel" aria-labelledby="tab-mentions"><div class="grid" id="mentions-cards"></div></section>
+  <section data-panel="conversations" id="panel-conversations" role="tabpanel" aria-labelledby="tab-conversations"><div class="grid" id="conversations-cards"></div></section>
   <section data-panel="speech" id="panel-speech" role="tabpanel" aria-labelledby="tab-speech"><div class="grid" id="speech-cards"></div></section>
   <section data-panel="videos" id="panel-videos" role="tabpanel" aria-labelledby="tab-videos"><div class="grid" id="videos-cards"></div></section>
+  <section data-panel="seasons" id="panel-seasons" role="tabpanel" aria-labelledby="tab-seasons"><div class="grid" id="seasons-cards"></div></section>
   <section data-panel="search" id="panel-search" role="tabpanel" aria-labelledby="tab-search">
     <form id="search-form" class="search">
       <input id="search-input" type="search" placeholder="Words or phrases, comma-separated — e.g. diamonds, oh no, mumbo" autocomplete="off">
+      <select id="search-seasons" aria-label="Which seasons">
+        <option value="">This season</option>
+        <option value="all">Every season</option>
+      </select>
       <select id="search-where" aria-label="Where it was said" hidden>
         <option value="">Anywhere</option>
         <option value="guest">Only as a guest</option>
@@ -92,7 +104,7 @@
     <p class="muted small" id="search-hint">Counts every time a word or phrase is said in the selected Hermits' episodes, and lists each moment with a link straight to it.</p>
     <div id="search-examples" class="examples">
       <span class="muted small">Try:</span>
-      <button type="button" class="chip all">diamonds</button>
+      <button type="button" class="chip all">diamond</button>
       <button type="button" class="chip all">oh no</button>
       <button type="button" class="chip all">mumbo</button>
       <button type="button" class="chip all">redstone, command blocks</button>
@@ -118,12 +130,10 @@
   (auto-generated captions mishear names now and then, so counts are close, not exact). Captions don't say who's
   speaking, <span id="voice-note">so where a season hasn't been split by voice, everything said in an episode counts
   as the channel owner's.</span>
-  <span id="updated"></span> <a href="#tab=status">Status</a> ·
+  <span id="updated"></span> <a href="/#tab=status">Status</a> ·
   <a href="https://discord.gg/r-hermitcraft-238150947035938816" target="_blank" rel="noopener">Chat about it on the r/HermitCraft Discord</a>
-  <div class="kofi">
-    <script src="https://storage.ko-fi.com/cdn/widget/Widget_2.js"></script>
-    <script>kofiwidget2.init('Support me on Ko-fi', '#72a4f2', 'H5E228LCF0'); kofiwidget2.draw();</script>
-  </div>
+  <div><a class="kofi" href="https://ko-fi.com/H5E228LCF0" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 7h13v7a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4zM17 9h1.5a2.5 2.5 0 0 1 0 5H17" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>Support me on Ko-fi</a></div>
+  <nav id="page-links" class="page-links" aria-label="Every Hermit and season"></nav>
 </footer>
 </body>
 </html>

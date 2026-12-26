@@ -1,5 +1,5 @@
 {
- "_": "Shared by tests/test_text.py and tests/js/text.test.js: the page's tokenizer and phrase counting must agree with the build's.",
+ "_": "Shared by tests/test_text.py and tests/js/text.test.js: the page's tokenizer, phrase counting and index hash must agree with the build's.",
  "tokenize": [
   ["Oh no. Oh no, oh NO!", ["oh", "no", "oh", "no", "oh", "no"]],
   ["Grian's base (laughs) isn’t [Music] done", ["grian's", "base", "isn't", "done"]],
@@ -27,5 +27,11 @@
   ["hello there", false],
   ["uh huh", true],
   ["go go", true]
+ ],
+ "hash": [
+  ["diamond", 2976845991],
+  ["shopping district", 1722655877],
+  ["isn't", 3139663602],
+  ["3", 906799682]
  ]
 }

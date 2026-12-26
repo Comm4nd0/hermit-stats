@@ -7,12 +7,14 @@ Pick a season and any Hermits (or all of them) and see:
 
 | Tab | What's there |
 |---|---|
-| **Overview** | What's new since your last visit (episodes, Hermits talking about each other for the first time, words of the week); a downloadable share card per selected Hermit; episodes, hours, words spoken, views, likes; uploads per week; running word count; footage per Hermit; episode-length spread; upload weekdays |
+| **Overview** | The season's headlines, or a Hermit's; what's new since your last visit (episodes, Hermits talking about each other for the first time, words of the week); a downloadable share card per selected Hermit; episodes, hours, words spoken, views, likes; uploads per week; running word count; footage per Hermit; episode-length spread; upload weekdays |
 | **Words** | Word cloud; top words, two- and three-word phrases; each Hermit's *signature words* (log-odds against everyone else) and *catchphrases* (distinctive phrases ranked by how many of their episodes they're in); themed vocabularies (mobs, materials, redstone, Hermitcraft life, exclamations, fillers) in total and per 10k words |
-| **Interactions** | Network of who names whom on camera; mention matrix (per hour or total); who a Hermit talks about / who talks about them; top contacts over time; Hermits named in episode titles |
+| **Mentions** | Network of who names whom on camera; mention matrix (per hour or total); who a Hermit talks about / who talks about them; top contacts over time; Hermits named in episode titles |
+| **Conversations** | In seasons split by voice: who's heard in whose episodes, how social each Hermit's episodes are, best double acts, and what changed since the season before |
 | **Speech** | Pace, vocabulary richness (MATTR), filler words, exclamations, laughter; radar profile when comparing; usual openings and sign-offs |
 | **Videos** | Views by date and by length, length by episode number, likes per 1k views, sortable table of every episode |
-| **Search** | Any words or phrases: count per Hermit, trend over the season, and every moment with a link to that timestamp; with nothing searched, a catchphrase leaderboard |
+| **Search** | Any words or phrases, in one season or every season of the series: count per Hermit, trend, and every moment with a link to that timestamp. Plurals and possessives count too ("in quotes" for just that form); with nothing searched, a catchphrase leaderboard |
+| **Seasons** | The same Hermits season after season: pace, episode length, vocabulary, fillers, views; their signature words, catchphrase and closest company in each |
 
 Click an episode anywhere (Videos table or charts, search results, What's new) for its own page: its numbers
 against that Hermit's usual, who's named when (each dot links to that moment), pace through the episode, the
@@ -20,8 +22,14 @@ words that stand out from their other episodes, and the transcript. **Status** (
 was built, the last sync run, every video still waiting for a transcript and why, and episodes missing from
 their creator's own season playlist (found by title instead).
 
-Selecting 1–3 Hermits compares them side by side (each keeps one colour everywhere). Every chart has a
-**Table** view. The URL keeps the selection, so links can be shared.
+Selecting 1–3 Hermits compares them side by side (each keeps one colour everywhere); charts that rank people keep
+everyone, with the selected ones picked out. Most charts have a **Table** view. The URL keeps the selection, so links
+can be shared: a season and a single Hermit are a real page (`/season-11/grian/`) with its own title and link preview,
+the rest is after the `#`. Back and Forward step through tabs, seasons, Hermits, searches and episodes.
+
+YouTube changed what counts as a view on 24 August 2026 (from the first frame, older views not recounted). The charts
+mark the day, and an episode's views and likes per view are only compared with others on the same side of it
+(`VIEWS_CHANGED` in `build.py`).
 
 Every card and number tile has a **Share** button (a picture or a link straight to it). The page follows the
 system's light or dark theme until one is picked with the Theme button.
@@ -45,23 +53,30 @@ fetching from the server wouldn't work anyway.
 - Each Hermit's season videos come from their channel's playlist whose title matches; channels without one
   fall back to uploads whose title matches. Livestream / shorts playlists are skipped.
 - `site/data/`: `meta.json` and `status.json`, and a folder per season (`season-11/`, `wild-life/`…) holding
-  `videos.json` (one row per episode) and `words/`, `transcripts/` and `episodes/` (one file per Hermit, loaded
-  when needed). Every `.json` has a `.json.gz` beside it, which Caddy serves as it is (`precompressed gzip`).
-  A build writes the data beside the live copy and swaps it in whole at the end, and `build` and `push` hold a
+  `videos.json` (one row per episode), `facts.json` (the headlines), `words/` (one file per Hermit), `episodes/` (one
+  per episode: transcript, mentions, standout words) and `index/` (the search index), loaded when needed. `history.json`
+  has every Hermit's numbers for every season (`summary.py`). Every `.json` has a `.json.gz` beside it, which Caddy
+  serves as it is (`precompressed gzip`).
+- The **search index** (`index.py`) says which episodes each word and two-word phrase is in, how often and by whom,
+  split into small files by a hash of the word. The page counts from those and fetches whole episodes only for the
+  moments it lists, or to check a phrase of three words or more. It's only there as `.gz`, which the page unpacks.
+- `pages.py` writes `web/index.html` out for every season and Hermit with its own title, description, preview and
+  headlines, plus `sitemap.xml` and `robots.txt`.
+- A build writes the data beside the live copy and swaps it in whole at the end, and `build` and `push` hold a
   lock (`.site.lock`), so two runs can't publish a half-built site.
-- `web/` is the page: plain ES modules, no build step. `app.js` starts it; `tabs.js`, `episode.js` and
-  `status.js` draw the pages; `charts.js`, `share.js`, `stats.js`, `store.js`, `util.js` and `text.js` are what
-  they share. `text.js` mirrors `hermitstats/text.py` (the page counts search hits itself), and both are held to
-  the cases in `tests/fixtures/text.json`.
+- `web/` is the page: plain ES modules, no build step. `app.js` starts it; `tabs.js`, `search.js`,
+  `seasons.js`, `episode.js` and `status.js` draw the pages; `store.js` holds the selection, the URL and the data;
+  `charts.js`, `network.js`, `share.js`, `stats.js`, `util.js` and `text.js` are what they share. `text.js` mirrors
+  `hermitstats/text.py` and the index's hash, and both sides are held to the cases in `tests/fixtures/text.json`.
 - A **mention** is another Hermit's name (or alias) spoken in an episode; the speaker's own name isn't counted.
 - **Who's talking.** Captions don't say, so by default every word in an episode counts as the channel owner's.
   `hermit-stats voices "Season 11"` fixes that from the audio (`speakers.py`): Silero VAD finds the speech, each
   1.5 s window gets a voiceprint (WeSpeaker ResNet34, an open ONNX model, no account needed), and each Hermit's
   voiceprint is the densest part of their windows across their own episodes, where they're nearly always the
   main voice. Every window is matched to the nearest Hermit (or left unknown), and the caption words, re-fetched
-  with per-word times, are split where the voice changes. The `speech` table holds the result; the build then
-  credits words, phrases, mentions and search hits to whoever said them, and episodes without a row work as
-  before. It's CPU work (~80x realtime on 32 cores, ~40 s an episode with the download), so it runs on the
+  with per-word times, are split where the voice changes and at least every 5 s, so a moment's link lands on it.
+  The `speech` table holds the result; the build then credits words, phrases, mentions and search hits to whoever
+  said them, and episodes without a row work as before. It's CPU work (~80x realtime on 32 cores, ~40 s an episode with the download), so it runs on the
   desktop, not CT 112; windows and word times stay in `cache/voices/`, so `voices --relabel` redoes who's who
   without YouTube.
   Auto-captions mishear names, so counts are close, not exact.
@@ -125,6 +140,9 @@ next wakes up: `deploy/voices-nightly.sh` takes a fresh copy of CT 112's databas
 in `deploy/voices.env` (`PROXMOX=root@…`, `CT=112`, `SEASONS="Season 9|Season 10|Season 11"`; not committed), replaces
 CT 112's `speech` rows and rebuilds the site there. Output in `logs/voices.log`. It holds `logs/voices.lock`, so
 a hand-run `voices` should too: `flock logs/voices.lock uv run hermit-stats voices …`.
+
+Views and likes are refreshed weekly for two months after upload, and after that 15 episodes of the newest season a
+night. Likes per view uses the views counted along with the likes (`videos.liked_views`).
 
 Episodes uploaded after a `voices` run count every word as the owner's until the next one.
 

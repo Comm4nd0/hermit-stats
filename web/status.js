@@ -20,7 +20,7 @@ export async function statusPage(token) {
     if (run.bot_check) problems.push('YouTube bot-checked the last sync, so it stopped early');
     if (run.failed) problems.push(`${run.failed} video${run.failed === 1 ? '' : 's'} failed in the last sync`);
   }
-  $('#status-head').innerHTML = `<a class="back" href="#tab=overview">← Back to the stats</a><div class="health ${problems.length ? 'warn' : 'ok'}" role="status"><b>${problems.length ? 'Needs a look' : 'All good'}</b>
+  $('#status-head').innerHTML = `<a class="back" href="/">← Back to the stats</a><div class="health ${problems.length ? 'warn' : 'ok'}" role="status"><b>${problems.length ? 'Needs a look' : 'All good'}</b>
     <span>${problems.length ? esc(problems.join('; ')) + '.' : 'Built and synced in the last day, nothing failed.'}</span></div>`;
 
   const why = {};

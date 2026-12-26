@@ -4,12 +4,12 @@
 import { esc } from './text.js';
 import { $, full, hours, narrow, sum } from './util.js';
 import {
-  H, MAX_COMPARE, META, VIDEOS, color, comparing, friend, fullName, hermitcraft, loadMeta, loadSeason, name,
-  people, present, readHash, readVisit, seasonTeams, state, teamPressed, writeHash,
+  H, MAX_COMPARE, META, VIDEOS, color, comparing, friend, fullName, hermitcraft, inPage, loadFaces, loadMeta,
+  loadSeason, name, pageTitle, people, present, readUrl, readVisit, seasonTeams, state, teamPressed, writeUrl,
 } from './store.js';
 import { charts } from './charts.js';
 import { closeShare, openShare, showShared, tileOpts } from './share.js';
-import { TABS, prefetchSearch } from './tabs.js';
+import { TABS } from './tabs.js';
 import { episodePage } from './episode.js';
 
 export function toggle(slug) {
@@ -87,14 +87,14 @@ function drawFilters() {
   chipRows();
 }
 
-/** In the compact bar each chip row scrolls sideways: bring the first selected chip into view, and fade the
-    ends that have more chips past them. */
+/** Where the chips or the tabs are one row that scrolls sideways (the compact bar, and always on a phone), bring
+    the selected one into view, and fade the ends that have more past them. */
 function chipRows(reveal = true) {
-  for (const box of document.querySelectorAll('#bar .chips')) {
-    const on = box.querySelector('[aria-pressed="true"]:not(.all)');
-    if (reveal && on && $('#bar').classList.contains('compact')) {
+  for (const box of document.querySelectorAll('#bar .chips, #bar .tabs')) {
+    const on = box.querySelector('[aria-pressed="true"], [aria-selected="true"]');
+    if (reveal && on && box.scrollWidth > box.clientWidth) {
       const l = on.offsetLeft - box.offsetLeft, r = l + on.offsetWidth;
-      if (l < box.scrollLeft || r > box.scrollLeft + box.clientWidth) box.scrollLeft = l - 48;
+      if (l < box.scrollLeft + 24 || r > box.scrollLeft + box.clientWidth - 24) box.scrollLeft = l - 48;
     }
     box.classList.toggle('more-l', box.scrollLeft > 2);
     box.classList.toggle('more-r', box.scrollLeft + box.clientWidth < box.scrollWidth - 2);
@@ -108,7 +108,8 @@ export async function update() {
   const panel = state.ep ? 'episode' : state.tab;
   if (panel !== lastPanel && scrollY > $('#bar-anchor').offsetTop) scrollTo({ top: 0 });   // a different page starts at its top
   lastPanel = panel;
-  writeHash();
+  writeUrl();
+  document.title = pageTitle();
   drawFilters();
   const token = ++renderToken, main = $('#main');
   // Hold the page's height while the panel is emptied and redrawn, so changing the season or the Hermits
@@ -117,6 +118,9 @@ export async function update() {
   main.classList.add('loading');
   let failed = false;
   try {
+    // The charts put faces on their axes: wait for those, but not long.
+    await Promise.race([loadFaces(META.hermits.filter(h => h.present).map(h => h.slug)), new Promise(r => setTimeout(r, 1200))]);
+    if (token !== renderToken) return;
     await (state.ep ? episodePage : TABS[state.tab])?.(token);
   } catch (e) {
     console.error(e);
@@ -157,7 +161,7 @@ async function enterSeason(previous) {
   } catch (e) {
     console.error(e);
     state.coll = previous;
-    writeHash();
+    writeUrl();
     drawFilters();
     $('#load-error').hidden = false;
     return false;
@@ -167,7 +171,7 @@ async function enterSeason(previous) {
 async function boot() {
   readVisit();
   await loadMeta();
-  readHash();
+  readUrl();
   await loadSeason();
   // Which seasons are split by voice comes from the build, not from this page's text.
   if (META.voices) $('#voice-note').textContent = META.voices.length
@@ -178,9 +182,7 @@ async function boot() {
   $('#collection').onchange = async e => {
     const was = state.coll;
     state.coll = e.target.value; state.ep = null;
-    if (!await enterSeason(was)) return;
-    state.sel = state.sel.filter(s => present().includes(s));
-    update();
+    if (await enterSeason(was)) update();
   };
   const tabs = [...document.querySelectorAll('.tabs button')];
   for (const b of tabs) b.onclick = () => { state.tab = b.dataset.tab; state.ep = null; update(); };
@@ -193,7 +195,6 @@ async function boot() {
     tabs[to].click();
   });
   $('#load-error button').onclick = () => update();
-  $('#search-input').addEventListener('focus', prefetchSearch);
   $('#search-form').onsubmit = e => { e.preventDefault(); state.search = $('#search-input').value.trim(); update(); };
   $('#theme').onclick = () => {
     const t = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
@@ -207,13 +208,22 @@ async function boot() {
     applyTheme(e.matches ? 'light' : 'dark');
     update();
   });
-  addEventListener('hashchange', async () => {     // pasted / shared links, episode links, Back
+  const route = async () => {      // to wherever the address bar now says
     const was = [state.ep, state.tab, state.coll];
-    readHash();
+    readUrl();
     if (!await enterSeason(was[2])) return;
     if (state.ep !== was[0] || state.tab !== was[1]) scrollTo({ top: 0 });
     update();
+  };
+  addEventListener('popstate', route);           // Back and Forward, and a changed #
+  addEventListener('click', e => {               // a link to another part of the page doesn't load it again
+    const a = e.target.closest?.('a[href]');
+    if (!a || a.target || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || !inPage(a)) return;
+    e.preventDefault();
+    history.pushState(null, '', a.href);
+    route();
   });
+  document.addEventListener('goto', e => { history.pushState(null, '', e.detail); route(); });
   let rt, wasNarrow = narrow();
   addEventListener('resize', () => {
     clearTimeout(rt);
@@ -223,7 +233,7 @@ async function boot() {
       else charts.forEach(c => c.resize());
     }, 120);
   });
-  for (const box of document.querySelectorAll('#bar .chips')) box.addEventListener('scroll', () => chipRows(false), { passive: true });
+  for (const box of document.querySelectorAll('#bar .chips, #bar .tabs')) box.addEventListener('scroll', () => chipRows(false), { passive: true });
   // Table headers stick just under the filter bar, whatever its height.
   new ResizeObserver(() => document.documentElement.style.setProperty('--bar-h', $('#bar').offsetHeight + 'px')).observe($('#bar'));
   // Once scrolled into the charts, compact the filters so they and the tabs stay in reach without taking the screen.

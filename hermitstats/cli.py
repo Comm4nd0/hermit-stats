@@ -30,6 +30,9 @@ from .transcribe import Whisper, from_captions
 console = Console()
 
 
+REFRESH_OLDER = 15     # older episodes of the newest season to refresh in one night
+
+
 def _cfg(args):
     return configmod.load(args.config)
 
@@ -180,7 +183,8 @@ def cmd_sync(args) -> int:
     known = {r["id"]: r["hermit"] for r in conn.execute("SELECT id, hermit FROM channels")}
     have = db.transcribed(conn)
     todo = [r for r in db.pending(conn) if known.get(r["channel"]) in slugs]
-    # Recent uploads' views and likes still move: refresh them once a week for two months.
+    # Recent uploads' views and likes still move: refresh them once a week for two months. The rest of the newest
+    # season's are refreshed too, a few a night, each about once in two months.
     stale_before = time.time() - 7 * 86400
     recent = time.strftime("%Y%m%d", time.gmtime(time.time() - 60 * 86400))
     refresh = [] if args.no_refresh else conn.execute(
@@ -188,6 +192,13 @@ def cmd_sync(args) -> int:
            JOIN transcripts t ON t.video_id = v.id
            WHERE (v.upload_date >= ? AND v.details_at < ?) OR ? = 1""",
         (recent, stale_before, 1 if args.refresh_all else 0)).fetchall()
+    if not args.no_refresh and not args.refresh_all and cfg.collections:
+        refresh += conn.execute(
+            """SELECT v.* FROM videos v JOIN collection_videos cv ON cv.video_id = v.id
+               JOIN transcripts t ON t.video_id = v.id
+               WHERE cv.collection = ? AND v.upload_date < ? AND v.details_at < ?
+               ORDER BY v.details_at LIMIT ?""",
+            (cfg.collections[0].name, recent, time.time() - 60 * 86400, REFRESH_OLDER)).fetchall()
     refresh = [r for r in refresh if r["id"] not in {t["id"] for t in todo}]
     if args.whisper_limit == 0:     # a captions-only run: don't ask YouTube again about videos known to need Whisper
         todo = [r for r in todo if r["error"] != "whisper-wait"]
@@ -472,7 +483,7 @@ def cmd_push(args) -> int:
         console.print("[red]rsync is not installed[/]")
         return 1
     # --delay-updates: files are swapped in at the end, so visitors never see a half-written data set.
-    cmd = ["rsync", "-az", "--delete", "--delay-updates", "--chmod=D755,F644", "--exclude=/.data-*",
+    cmd = ["rsync", "-az", "--delete", "--delay-updates", "--chmod=D755,F644", "--exclude=/.data-*", "--exclude=/.pages",
            f"{args.out}/", cfg.deploy_target]
     console.print("$ " + " ".join(cmd))
     with _site_lock(args.out):

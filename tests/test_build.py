@@ -198,14 +198,14 @@ def test_build_writes_every_data_file(tmp_path):
     meta = json.loads((out / "data" / "meta.json").read_text())
     assert meta["week"]["Season 11"]["from"] == "2026-09-28" and meta["week"]["Season 11"]["to"] == "2026-10-04"
 
-    assert meta["seasons"] == [{"name": "Season 11", "slug": "season-11", "series": "Hermitcraft"}]
+    assert meta["seasons"] == [{"name": "Season 11", "slug": "season-11", "series": "Hermitcraft", "index": 1}]
     season = out / "data" / "season-11"
     videos = {v["id"]: v for v in json.loads((season / "videos.json").read_text())}
     assert videos["m0"]["ep"] == 1 and videos["m0"]["m"] == {"grian": 5} and videos["m0"]["a"] > 0
     assert videos["g0"]["m"] == {"mumbo-jumbo": 15}
 
-    eps = json.loads((season / "episodes" / "grian.json").read_text())
-    assert eps["g0"]["mt"][:3] == [[20, "mumbo-jumbo"]] * 3
+    ep = json.loads((season / "episodes" / "g0.json").read_text())
+    assert ep["mt"][:3] == [[20, "mumbo-jumbo"]] * 3 and ep["tr"][0][1].startswith("hello and welcome")
 
     words = json.loads((season / "words" / "mumbo-jumbo.json").read_text())
     assert "redstone" in [w for w, *_ in words["x"]]
@@ -346,8 +346,8 @@ def test_a_name_is_respelled_only_in_seasons_its_owner_is_in(tmp_path):
     out = tmp_path / "site"
     build.build(conn, cfg, out, log=lambda *a: None)
     data = out / "data"
-    assert "martin" in (data / "season-11" / "transcripts" / "grian.json").read_text()
-    life = (data / "nice-life" / "transcripts" / "grian.json").read_text()
+    assert "martin" in "".join(f.read_text() for f in (data / "season-11" / "episodes").glob("*.json"))
+    life = "".join(f.read_text() for f in (data / "nice-life" / "episodes").glob("*.json"))
     assert "hey martyn" in life and "martin" not in life
     words = json.loads((data / "nice-life" / "words" / "grian.json").read_text())
     assert ["martyn", 5] in words["w"]
@@ -695,10 +695,10 @@ def test_other_hermits_heard_in_an_episode_get_their_own_words_and_mentions(tmp_
     assert mumbo["n"] == 25 + 5 and dict(mumbo["w"])["redstone"] == 11
     grian = json.loads((season / "words" / "grian.json").read_text())
     assert "merch" not in dict(grian["w"])
-    chunks = json.loads((season / "transcripts" / "grian.json").read_text())["g1"]
+    chunks = json.loads((season / "episodes" / "g1.json").read_text())["tr"]
     assert chunks == [[0, "concrete concrete mumbo come here"], [10, "grian look at this redstone", "mumbo-jumbo"],
                       [20, "buy our merch", "?"]]
-    mt = json.loads((season / "episodes" / "grian.json").read_text())["g1"]["mt"]
+    mt = json.loads((season / "episodes" / "g1.json").read_text())["mt"]
     assert mt == [[0, "mumbo-jumbo"], [10, "grian", "mumbo-jumbo"]]
 
 
@@ -720,6 +720,40 @@ def test_words_go_to_the_voice_speaking_and_runs_join_up():
         [0.5, 1.2, "grian", "hi there"], [2.4, 2.4, "mumbo-jumbo", "oi"], [10.6, 10.6, None, "merch"],
         [30, 30, "grian", "outro"]]      # nothing heard near it: the owner's, as without voice data
     assert speakers.airtime(times, labels) == {"grian": 1.5, "mumbo-jumbo": 0.8, "?": 0.8}
+
+
+def test_a_long_solo_stretch_keeps_its_times():
+    import numpy as np
+    from hermitstats import speakers
+    times = np.array([[t, t + 1.5] for t in range(600)], dtype=float)
+    words = [[float(t), "mumbo" if t == 293 else f"w{t}"] for t in range(600)]     # ten minutes, one voice
+    runs = speakers.attribute(words, times, ["grian"] * 600, "grian")
+    assert max(end - start for start, end, *_ in runs) <= speakers.RUN_SECONDS
+    assert " ".join(r[3] for r in runs) == " ".join(w for _, w in words)           # nothing lost or repeated
+    segs = [{"start": a, "end": b, "who": who, "text": said} for a, b, who, said in runs]
+    chunks = build._chunks(segs, "grian")
+    assert all(b[0] - a[0] <= build.CHUNK_SECONDS + 2 * speakers.RUN_SECONDS for a, b in zip(chunks, chunks[1:]))
+    (at, who), = build.mention_times(MentionFinder(HERMITS), segs, skip="grian")
+    assert who == "mumbo-jumbo" and 293 - speakers.RUN_SECONDS <= at <= 293
+
+
+def test_runs_are_not_cut_inside_a_note():
+    import numpy as np
+    from hermitstats import speakers
+    none = np.zeros((0, 2))
+    words = [[0, "so"], [4, "[GRIAN"], [6, "laughs]"], [7, "anyway"]]
+    assert [r[3] for r in speakers.attribute(words, none, [], "grian")] == ["so [GRIAN laughs]", "anyway"]
+    never_closed = [[0, "oops ["]] + [[float(t), "word"] for t in range(1, 60)]
+    assert len(speakers.attribute(never_closed, none, [], "grian")) > 5
+
+
+def test_a_name_across_two_runs_is_still_one_mention():
+    segs = [{"start": 0, "end": 5, "who": "grian", "text": "over to good times"},
+            {"start": 5, "end": 9, "who": "grian", "text": "with scar and an ender"},
+            {"start": 10, "end": 12, "who": "grian", "text": "pearl"},
+            {"start": 13, "end": 14, "who": None, "text": "grian"}]
+    assert build.mention_times(MentionFinder(HERMITS), segs, skip="grian") == [
+        [0, "goodtimeswithscar"], [13, "grian", "?"]]
 
 
 def test_windows_go_to_the_nearest_voiceprint_or_nobody():
