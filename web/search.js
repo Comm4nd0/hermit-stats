@@ -4,10 +4,10 @@
 import { countPhrase, esc, excerpt, highlight, keyHash, noise, tokenize, wordForms } from './text.js';
 import { $, clock, css, full, hours, narrow, sum, ytUrl } from './util.js';
 import {
-  H, MAX_COMPARE, META, VIDEOS, byHermit, epHref, episode, go, indexShard, name, rankColor, scope,
+  H, MAX_COMPARE, META, VIDEOS, byHermit, epHref, episode, go, indexShard, name, scope,
   searchHref, season, seasonVideos, seriesSeasons, state, words,
 } from './store.js';
-import { axis, base, card, countByWeek, faceAxis, hbar, legend, rankNote, tip, weekly } from './charts.js';
+import { PIXEL, axis, base, block, card, countByWeek, faceAxis, hbar, legend, tip, weekly } from './charts.js';
 import { renderToken, reset, toggle, update } from './app.js';
 
 const MOMENTS = 50;      // moments shown at a time
@@ -128,25 +128,27 @@ export async function searchTab(token) {
         return r;
       }).filter(r => !many || !state.sel.length || sc.has(r.slug)).sort((a, b) => b.p0 - a.p0 || (b.p1 || 0) - (a.p1 || 0));
       if (!rows.length) return { empty: 'Not said in the selected episodes.' };
+      const table = { cols: [{ k: 'name', label: 'Hermit' }, ...phrases.flatMap((_, i) => [{ k: 'p' + i, label: `“${labels[i]}”`, n: true },
+        { k: 'r' + i, label: 'per hour', n: true, f: v => v == null ? '—' : v.toFixed(2) }])], rows };
+      if (!many) return { ...hbar(rows.map(r => ({ name: r.name, slug: r.slug, value: r.p0, extra: r.r0 != null ? `<br>${r.r0.toFixed(1)} per hour of footage` : '' })),
+        { unit: 'times', rank: true, show: full }), table };
       return {
-        note: many ? '' : rankNote(rows.map(r => r.slug)),
-        height: Math.max(many ? 160 : 72, rows.length * (many ? 34 : 24) + 40),
+        height: Math.max(160, rows.length * 34 + 40),
         option: {
-          ...base(), legend: many ? legend() : undefined,
-          grid: { ...base().grid, left: 16, top: many ? 32 : 16 },
+          ...base(), legend: legend(),
+          grid: { ...base().grid, left: 16, top: 32 },
           tooltip: { ...base().tooltip, trigger: 'axis', axisPointer: { type: 'shadow' },
             formatter: ps => `<div class="hovercard">${esc(ps[0].name)}` + ps.map(p => `<br><b>${full(p.value)}</b> “${esc(p.seriesName)}”`
               + (rows[p.dataIndex]['r' + p.seriesIndex] != null ? ` · ${rows[p.dataIndex]['r' + p.seriesIndex].toFixed(1)} per hour of footage` : '')).join('') + '</div>' },
           xAxis: axis({ type: 'value', axisLabel: { show: false }, splitLine: { show: false } }),
           yAxis: faceAxis(rows.map(r => r.name), rows.map(r => r.slug)),
-          series: phrases.map((_, i) => ({ type: 'bar', name: labels[i], barMaxWidth: many ? 12 : 14, barGap: '20%',
-            itemStyle: { color: many ? pcolor(i) : css('--s1'), borderRadius: [0, 4, 4, 0] },
-            label: { show: true, position: 'right', color: css('--ink-2'), fontSize: 12, formatter: p => full(p.value) },
-            data: rows.map(r => many ? r['p' + i] : { value: r.p0, itemStyle: { color: rankColor(r.slug) } }) })),
+          series: phrases.map((_, i) => ({ type: 'bar', name: labels[i], barMaxWidth: 12, barGap: '20%',
+            itemStyle: { color: block(pcolor(i)) },
+            label: { show: true, position: 'right', color: css('--ink'), fontFamily: PIXEL, fontSize: 18, formatter: p => full(p.value) },
+            data: rows.map(r => r['p' + i]) })),
         },
         onClick: p => toggle(rows[p.dataIndex].slug),
-        table: { cols: [{ k: 'name', label: 'Hermit' }, ...phrases.flatMap((_, i) => [{ k: 'p' + i, label: `“${labels[i]}”`, n: true },
-          { k: 'r' + i, label: 'per hour', n: true, f: v => v == null ? '—' : v.toFixed(2) }])], rows },
+        table,
       };
     } });
   if (all) card(el, { title: 'Season by season', sub: 'Times said per hour of footage, so long and short seasons compare fairly',
@@ -163,7 +165,7 @@ export async function searchTab(token) {
           xAxis: axis({ type: 'category', data: seasons.map(s => s.name), axisLabel: { interval: 0, rotate: narrow() && seasons.length > 5 ? 40 : 0 } }),
           yAxis: axis({ type: 'value' }),
           series: phrases.map((_, i) => ({ type: 'bar', name: labels[i], barMaxWidth: 36, data: rate.map(r => +r[i][1].toFixed(3)),
-            itemStyle: { color: many ? pcolor(i) : css('--s1'), borderRadius: [4, 4, 0, 0] },
+            itemStyle: { color: block(many ? pcolor(i) : css('--xp'), true) },
             label: { show: !many, position: 'top', color: css('--ink-2'), formatter: p => p.value.toFixed(1) } })),
         },
         onClick: p => { state.all = false; go(searchIn(seasons[p.dataIndex].name)); },
@@ -172,7 +174,7 @@ export async function searchTab(token) {
       };
     } });
   else card(el, { title: 'Over the season', sub: 'Times said per week',
-    build: () => weekly(lists[state.coll], phrases.map((_, i) => ({ name: labels[i], color: many ? pcolor(i) : css('--s1'),
+    build: () => weekly(lists[state.coll], phrases.map((_, i) => ({ name: labels[i], color: many ? pcolor(i) : css('--xp'),
       data: countByWeek(mine.filter(f => f.i === i).map(f => ({ d: f.v.d, n: f.n })), x => x.n) })), { type: many ? 'line' : 'bar', whole: true }) });
 
   const total = sum(mine, f => f.n);

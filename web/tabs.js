@@ -3,7 +3,7 @@
 import { esc } from './text.js';
 import { $, css, fmt, full, hours, loadImage, longDate, narrow, sum, ytUrl } from './util.js';
 import {
-  H, META, VIDEOS, VISIT, added, byHermit, color, comparing, epHref, lastSeason, likeRate, name, openEpisode, people,
+  FACES, H, META, VIDEOS, VISIT, added, byHermit, color, comparing, epHref, lastSeason, likeRate, name, openEpisode, people,
   present, scope, searchHref, seasonFacts, seasonTeams, seasonVideos, state, urlFor, vids, viewsChanged, voiceSplit,
   words, words4,
 } from './store.js';
@@ -11,7 +11,7 @@ import {
   aggregateWords, guestWords, hermitMetrics, lexTotals, mentionsBy, namings, pace, pick, talksWith,
 } from './stats.js';
 import {
-  axis, base, boxplot, card, cellColor, countByWeek, faceAxis, hbar, inkOn, inkOnHex, legend, pageList,
+  PIXEL, axis, base, block, boxplot, card, cellColor, countByWeek, faceAxis, hbar, inkOn, inkOnHex, legend, pageList,
   perHermitSeries, tip, viewsMark, viewsNote, weekly,
 } from './charts.js';
 import { labelSides, networkLayout } from './network.js';
@@ -37,15 +37,15 @@ export const TABS = {
     ];
     const sharing = comparing() ? state.sel.filter(s => present().includes(s)) : [];
     const [docs, faces, facts] = await Promise.all([Promise.all(sharing.map(words)), Promise.all(sharing.map(s => loadImage(H[s].avatar))), seasonFacts()]);
-    const el = reset('overview-cards', token);
+    const el = reset('overview-cards', token), lead = el && reset('overview-news', token);
     if (!el) return;
     drawFacts(facts);
     tiles.innerHTML = t.map(([k, v]) => tileHTML(k, v)).join('');
 
     const news = whatsNew();
-    if (news) card(el, { title: news.title, sub: news.sub, wide: true, feature: true, build: () => ({ html: news.html }) });
+    if (news) card(lead, { title: news.title, sub: news.sub, feature: true, build: () => ({ html: news.html }) });
     if (sharing.length) {
-      card(el, { title: sharing.length === 1 ? 'Share card' : 'Share cards', wide: true,
+      card(el, { title: sharing.length === 1 ? 'Share card' : 'Share cards', wide: sharing.length > 1,
         sub: `${state.coll} in one picture, for Reddit, Discord or anywhere else`,
         build: () => {
           const wrap = document.createElement('div');
@@ -106,9 +106,9 @@ export const TABS = {
           ...base(),
           tooltip: { ...base().tooltip, formatter: p => tip(full(p.value), p.name) },
           series: [{
-            type: 'wordCloud', shape: 'square', gridSize: 8, sizeRange: [14, 84], rotationRange: [0, 0],
+            type: 'wordCloud', shape: 'square', gridSize: 7, sizeRange: [26, 150], rotationRange: [0, 0],
             width: '100%', height: '100%', drawOutOfBound: false, layoutAnimation: true,
-            textStyle: { fontFamily: 'system-ui, sans-serif', fontWeight: 600,
+            textStyle: { fontFamily: PIXEL, fontWeight: 400,
               color: p => [css('--seq-4'), css('--seq-3'), css('--seq-2')][Math.min(2, Math.floor(p.dataIndex / 20))] },
             emphasis: { textStyle: { color: css('--s2') } },
             data: agg.w.slice(0, 120).map(([name, value]) => ({ name, value })),
@@ -177,8 +177,8 @@ export const TABS = {
     for (const [by, k, c] of namings(all)) if (H[k] && H[by]) pair[by + '>' + k] = (pair[by + '>' + k] || 0) + c;
 
     card(el, { title: 'Who talks about whom', wide: true, height: 560,
-      sub: 'Thicker line: they name each other more. Bigger circle: named more. Each Hermit’s ' + (narrow() ? 'two' : 'three') + ' strongest ties, and all of a selected one’s · ' + (narrow() ? 'tap to select' : 'drag to rearrange, click to select'),
-      build: () => {
+      sub: 'Thicker line: they name each other more. Bigger face: named more. Each Hermit’s ' + (narrow() ? 'two' : 'three') + ' strongest ties, and all of a selected one’s · ' + (narrow() ? 'tap to select' : 'drag to rearrange, click to select'),
+      build: own => {
         const received = {}, und = {};
         for (const [k, c] of Object.entries(pair)) {
           const [a, b] = k.split('>'), key = [a, b].sort().join('|');
@@ -194,17 +194,17 @@ export const TABS = {
         for (const s of inIt) drawn.filter(([k]) => k.split('|').includes(s)).slice(0, phone ? 2 : 3).forEach(([k]) => strongest.add(k));
         const keep = drawn.filter(([k]) => strongest.has(k) || k.split('|').some(s => sel.has(s)));
         const muted = css('--dim'), height = phone ? 460 : 560;
-        const size = s => (phone ? 10 : 14) + (phone ? 22 : 38) * Math.sqrt((received[s] || 0) / maxR);
+        const size = s => (phone ? 16 : 24) + (phone ? 20 : 36) * Math.sqrt((received[s] || 0) / maxR);
         // Our own places, inside the card: the chart's own layout runs over its edges.
-        const box = { w: Math.max(240, el.clientWidth - (phone ? 90 : 130)), h: height - (phone ? 50 : 70) };
+        const box = { w: Math.max(240, own.clientWidth - (phone ? 90 : 130)), h: height - (phone ? 50 : 70) };
         const at = networkLayout([...inIt].map(s => ({ id: s, size: size(s) })), drawn.filter(([k]) => strongest.has(k)).map(([k, c]) => [...k.split('|'), c / maxE]), box.w, box.h);
-        const side = labelSides([...inIt].map(s => ({ id: s, name: name(s), size: size(s) })), at, box.w, phone ? 11 : 12);
+        const side = labelSides([...inIt].map(s => ({ id: s, name: name(s), size: size(s) })), at, box.w, phone ? 12 : 15);
         const nodes = [...inIt].map(s => ({
           id: s, name: name(s), value: received[s] || 0, x: at[s][0], y: at[s][1], symbolSize: size(s),
-          itemStyle: { color: sel.size ? (sel.has(s) ? color(s) : muted) : css('--s1'), borderColor: css('--surface'), borderWidth: 2,
-            opacity: ps.includes(s) ? 1 : 0.5 },
-          label: { show: true, position: side[s], distance: 5, color: css('--ink-2'), fontSize: phone ? 11 : 12,
-            textBorderColor: css('--surface'), textBorderWidth: 3 },
+          symbol: faceTile(s, sel.has(s) ? color(s) : css('--edge')) ?? 'rect',
+          itemStyle: { color: muted, opacity: sel.size && !sel.has(s) ? 0.45 : ps.includes(s) ? 1 : 0.6 },
+          label: { show: true, position: side[s], distance: 5, color: css('--ink'), fontFamily: PIXEL, fontSize: phone ? 15 : 19,
+            textBorderColor: css('--surface'), textBorderWidth: 4 },
         }));
         const links = keep.map(([k, c]) => {
           const [a, b] = k.split('|'), hot = !sel.size || sel.has(a) || sel.has(b);
@@ -212,7 +212,7 @@ export const TABS = {
             lineStyle: { width: 0.5 + (phone ? 4 : 7) * c / maxE, color: hot ? css('--seq-2') : css('--grid'), opacity: hot ? 0.55 : 0.35, curveness: 0.12 } };
         });
         return {
-          height,
+          height, sized: true,
           option: {
             ...base(),
             tooltip: { ...base().tooltip, formatter: p => p.dataType === 'edge'
@@ -269,12 +269,12 @@ export const TABS = {
             grid: { left: 8, right: 16, top: 8, bottom: 56, containLabel: true },
             tooltip: { ...base().tooltip, formatter: p => tip(state.heat === 'rate' ? p.data[2].toFixed(2) + ' / hour' : full(p.data[2]),
               `${name(cols[p.data[0]])} named by ${name(rowsH[p.data[1]])}`, state.heat === 'rate' ? `<br>${full(p.data[3])} times in total` : '') },
-            xAxis: axis({ type: 'category', data: cols.map(name), splitArea: { show: false }, axisLabel: { color: css('--ink-2'), rotate: 45, interval: 0 }, axisLine: { show: false } }),
-            yAxis: axis({ type: 'category', data: rowsH.map(name), inverse: true, axisLabel: { color: css('--ink-2') }, axisLine: { show: false } }),
-            visualMap: { dimension: 2, min: 0, max: max || 1, calculable: false, orient: 'horizontal', left: 'center', bottom: 0, itemWidth: 10, itemHeight: 140,
+            xAxis: axis({ type: 'category', data: cols.map(name), splitArea: { show: false }, axisLabel: { color: css('--ink-2'), fontSize: 13, rotate: 45, interval: 0 }, axisLine: { show: false } }),
+            yAxis: axis({ type: 'category', data: rowsH.map(name), inverse: true, axisLabel: { color: css('--ink-2'), fontSize: 13 }, axisLine: { show: false } }),
+            visualMap: { itemGap: 12, dimension: 2, min: 0, max: max || 1, calculable: false, orient: 'horizontal', left: 'center', bottom: 0, itemWidth: 10, itemHeight: 140,
               text: ['more', 'fewer'], textStyle: { color: css('--muted') },
               inRange: { color: [css('--seq-0'), css('--seq-1'), css('--seq-2'), css('--seq-3'), css('--seq-4')] } },
-            series: [{ type: 'heatmap', data, itemStyle: { borderColor: css('--surface'), borderWidth: 2, borderRadius: 3 }, emphasis: { itemStyle: { borderColor: css('--ink') } } }],
+            series: [{ type: 'heatmap', data, itemStyle: { borderColor: css('--surface'), borderWidth: 2 }, emphasis: { itemStyle: { borderColor: css('--ink') } } }],
           },
           table: tableSpec,
         };
@@ -303,12 +303,12 @@ export const TABS = {
               tooltip: { ...base().tooltip, formatter: p => tip(p.value[2].toFixed(2) + ' / hour', `${tn[p.value[0]]} named in ${tn[p.value[1]]}’s episodes`, `<br>${full(p.value[3])} times in total`) },
               xAxis: axis({ type: 'category', data: tn, axisLabel: { color: css('--ink-2'), interval: 0, rotate: narrow() ? 35 : 0 }, axisLine: { show: false } }),
               yAxis: axis({ type: 'category', data: tn, inverse: true, axisLabel: { color: css('--ink-2') }, axisLine: { show: false } }),
-              visualMap: { dimension: 2, min: 0, max: max || 1, calculable: false, orient: 'horizontal', left: 'center', bottom: 0, itemWidth: 10, itemHeight: 140,
+              visualMap: { itemGap: 12, dimension: 2, min: 0, max: max || 1, calculable: false, orient: 'horizontal', left: 'center', bottom: 0, itemWidth: 10, itemHeight: 140,
                 text: ['more', 'fewer'], textStyle: { color: css('--muted') },
                 inRange: { color: [css('--seq-0'), css('--seq-1'), css('--seq-2'), css('--seq-3'), css('--seq-4')] } },
               series: [{ type: 'heatmap', data: data.map(d => ({ value: d, label: { color: inkOn(cellColor(d[2] / (max || 1))) } })),
                 label: { show: true, fontWeight: 600, formatter: p => p.data.value[2].toFixed(1) },
-                itemStyle: { borderColor: css('--surface'), borderWidth: 2, borderRadius: 3 }, emphasis: { itemStyle: { borderColor: css('--ink') } } }],
+                itemStyle: { borderColor: css('--surface'), borderWidth: 2 }, emphasis: { itemStyle: { borderColor: css('--ink') } } }],
             },
             onClick: p => selectTeam(teams[p.value[1]][1]),
             table: { cols: [{ k: 'a', label: 'In episodes of' }, ...tn.map((t, i) => ({ k: 'c' + i, label: t, n: true, f: v => v.toFixed(2) }))],
@@ -406,7 +406,7 @@ export const TABS = {
         const series = [0, 1].map(i => ({
           type: 'bar', stack: 'share', barMaxWidth: 18,
           data: rows.map(r => ({ value: +(i ? 100 - r.pa : r.pa).toFixed(1), who: i ? r.b : r.a, r })),
-          itemStyle: { color: fill[i], borderRadius: i ? [0, 4, 4, 0] : [4, 0, 0, 4] },
+          itemStyle: { color: block(fill[i]) },
           label: { show: true, color: inkOnHex(fill[i]), fontSize: 11, fontWeight: 600,
             formatter: p => p.value >= 18 ? `${name(p.data.who)} ${Math.round(p.value)}%` : `${Math.round(p.value)}%` },
         }));
@@ -477,7 +477,7 @@ export const TABS = {
               xAxis: axis({ type: 'value', axisLabel: { color: css('--muted'), formatter: '{value}%' }, splitLine: { lineStyle: { color: css('--grid') } } }),
               yAxis: faceAxis(hs.map(name), hs),
               series: [[state.coll, now, '--s1'], [before.name, prev, '--s2']].map(([n, o, c]) => ({ name: n, type: 'bar', barMaxWidth: 10,
-                data: hs.map(s => pct(o, s)), itemStyle: { color: css(c), borderRadius: [0, 3, 3, 0] } })),
+                data: hs.map(s => pct(o, s)), itemStyle: { color: block(css(c)) } })),
             },
             onClick: p => toggle(hs[p.dataIndex]),
             table: { cols: [{ k: 'n', label: 'Hermit' }, { k: 'a', label: state.coll, n: true, f: v => v.toFixed(0) + '%' }, { k: 'b', label: before.name, n: true, f: v => v.toFixed(0) + '%' }],
@@ -572,8 +572,8 @@ export const TABS = {
         yAxis: axis({ type: yType, name: yName, nameTextStyle: { color: css('--muted'), align: 'left' }, axisLabel: { color: css('--muted'), formatter: v => fmt(v) } }),
         series: groups.map(([s, l], i) => ({
           ...(xType === 'time' && !i ? viewsMark() : {}),
-          type: 'scatter', name: s ? name(s) : 'Episodes', symbolSize: 6,
-          itemStyle: { color: s ? color(s) : css('--s1'), opacity: groups.length > 1 ? 0.65 : 0.45 },
+          type: 'scatter', symbol: 'rect', name: s ? name(s) : 'Episodes', symbolSize: 8,
+          itemStyle: { color: s ? color(s) : css('--xp'), opacity: groups.length > 1 ? 0.65 : 0.45 },
           emphasis: { itemStyle: { opacity: 1, borderColor: css('--ink'), borderWidth: 1 } },
           data: l.filter(v => yf(v) != null && xf(v) != null && (yType !== 'log' || yf(v) > 0)).map(v => ({ value: [xf(v), yf(v)], v })),
         })),
@@ -621,6 +621,16 @@ export const TABS = {
   seasons: seasonsTab,
   status: statusPage,
 };
+
+/** A Hermit's face in a frame, as a chart's symbol. */
+function faceTile(slug, frame) {
+  if (!FACES[slug]) return null;
+  const c = document.createElement('canvas'), x = c.getContext('2d');
+  c.width = c.height = 104;
+  x.fillStyle = frame; x.fillRect(0, 0, 104, 104);
+  x.drawImage(FACES[slug], 8, 8, 88, 88);
+  return 'image://' + c.toDataURL();
+}
 
 const byNewest = (a, b) => (b.d || '').localeCompare(a.d || '') || (b.ts || 0) - (a.ts || 0);
 

@@ -66,7 +66,10 @@ fetching from the server wouldn't work anyway.
   lock (`.site.lock`), so two runs can't publish a half-built site.
 - `web/` is the page: plain ES modules, no build step. `app.js` starts it; `tabs.js`, `search.js`,
   `seasons.js`, `episode.js` and `status.js` draw the pages; `store.js` holds the selection, the URL and the data;
-  `charts.js`, `network.js`, `share.js`, `stats.js`, `util.js` and `text.js` are what they share. `text.js` mirrors
+  `charts.js`, `network.js`, `share.js`, `stats.js`, `util.js` and `text.js` are what they share.
+  `blocks.js` draws the block textures and the header's landscape (a block per episode, a column per week; the
+  selected Hermits' are diamond, copper and amethyst). The look is Minecraft's own windows, in `style.css`, with no
+  Mojang textures or fonts: the type is Jersey 10 and Rubik (`fonts-license.txt`). `text.js` mirrors
   `hermitstats/text.py` and the index's hash, and both sides are held to the cases in `tests/fixtures/text.json`.
 - A **mention** is another Hermit's name (or alias) spoken in an episode; the speaker's own name isn't counted.
 - **Who's talking.** Captions don't say, so by default every word in an episode counts as the channel owner's.

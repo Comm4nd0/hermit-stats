@@ -15,7 +15,9 @@
 <meta property="og:image:alt" content="Hermit Stats: who says what on Hermitcraft, and who talks about whom.">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="canonical" href="https://hermit-stats.com/">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%232a78d6'/%3E%3Crect x='3' y='9' width='2' height='4' fill='%23fff'/%3E%3Crect x='7' y='5' width='2' height='8' fill='%23fff'/%3E%3Crect x='11' y='7' width='2' height='6' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath fill='%23866043' d='M0 0h8v8H0z'/%3E%3Cpath fill='%236c4c33' d='M1 4h1v1H1zM5 5h2v1H5zM3 6h1v1H3zM0 7h1v1H0zM6 3h1v1H6z'/%3E%3Cpath fill='%2364a543' d='M0 0h8v2H7v1H6V2H4v1H3v1H2V2H1v1H0z'/%3E%3Cpath fill='%237cc255' d='M1 0h2v1H1zM5 1h2v1H5z'/%3E%3C/svg%3E">
+<link rel="preload" href="/jersey-10.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/rubik.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/style.css">
 <!-- The theme picked here before, or else the system's, set before anything is drawn (dark without scripts). -->
 <script>
@@ -25,6 +27,7 @@
 <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js" integrity="sha384-Mx5lkUEQPM1pOJCwFtUICyX45KNojXbkWdYhkKUKsbv391mavbfoAmONbzkgYPzR" crossorigin="anonymous" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/echarts-wordcloud@2.1.0/dist/echarts-wordcloud.min.js" integrity="sha384-U1KEY0DDCF4Dq6Yx1J+EZ5Hnj8X5bMn52OAcJB8C4OiAWeU4iJhJ/Tv5KhTqu8zZ" crossorigin="anonymous" defer></script>
 <script type="module" src="/app.js"></script>
+<link rel="modulepreload" href="/blocks.js">
 <link rel="modulepreload" href="/charts.js">
 <link rel="modulepreload" href="/episode.js">
 <link rel="modulepreload" href="/network.js">
@@ -39,13 +42,17 @@
 <link rel="modulepreload" href="/util.js">
 </head>
 <body>
-<header class="top">
-  <img class="banner" src="/hermitcraft-banner.webp" alt="" width="1033" height="215">
-  <div class="brand">
-    <h1><a href="/">Hermit Stats</a> <span class="tag">unofficial fan site</span></h1>
-    <p id="summary" class="muted">Loading…</p>
+<header class="sky">
+  <canvas id="land" role="img" aria-label="The season as a landscape: one block for each episode"></canvas>
+  <div class="top">
+    <div class="brand">
+      <h1><a href="/">Hermit Stats</a> <span class="tag">unofficial fan site</span></h1>
+      <p id="summary">Loading…</p>
+      <p id="land-hint"></p>
+    </div>
+    <button id="theme" type="button" aria-label="Switch between day and night" title="Switch between day and night"><span class="word"></span><span class="orb" aria-hidden="true"></span></button>
   </div>
-  <button id="theme" class="ghost" type="button" aria-label="Switch between light and dark" title="Switch between light and dark">◐<span class="word"> Theme</span></button>
+  <button id="land-tip" class="item-tip" type="button" hidden></button>
 </header>
 
 <div id="bar-anchor"></div>
@@ -55,7 +62,7 @@
     <select id="collection" aria-label="Season"></select>
   </label>
   <div class="field grow people">
-    <span class="label"><span id="people">Hermits</span> <span class="muted" id="sel-hint">— all of them; pick up to 3 to compare</span></span>
+    <span class="label"><span id="people">Hermits</span> <span class="muted" id="sel-hint">— pick up to 3 to compare</span></span>
     <div id="hermits" class="chips" role="group" aria-label="Hermits"></div>
     <div id="teams" class="chips teams" role="group" aria-label="Teams" hidden></div>
   </div>
@@ -78,7 +85,7 @@
     <span>Check your connection, then</span> <button type="button" class="ghost">try again</button></div>
   <section data-panel="overview" id="panel-overview" class="on" role="tabpanel" aria-labelledby="tab-overview">
     <ul id="facts" class="facts" aria-label="Headlines"></ul>
-    <div id="tiles" class="tiles"></div>
+    <div class="lead"><div id="overview-news"></div><div id="tiles" class="tiles"></div></div>
     <div class="grid" id="overview-cards"></div>
   </section>
   <section data-panel="words" id="panel-words" role="tabpanel" aria-labelledby="tab-words"><div class="grid" id="words-cards"></div></section>
@@ -126,7 +133,8 @@
 </main>
 
 <footer class="muted small">
-  Unofficial fan project — not affiliated with Hermitcraft or any of its members. Stats come from YouTube captions
+  Unofficial fan project — not affiliated with Hermitcraft or any of its members, and not an official Minecraft
+  product: not approved by or associated with Mojang or Microsoft. Stats come from YouTube captions
   (auto-generated captions mishear names now and then, so counts are close, not exact). Captions don't say who's
   speaking, <span id="voice-note">so where a season hasn't been split by voice, everything said in an episode counts
   as the channel owner's.</span>

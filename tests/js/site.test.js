@@ -91,3 +91,19 @@ test('the network fills its box and stays in it', () => {
     assert.ok(nodes.every(n => ['left', 'right', 'top', 'bottom'].includes(sides[n.id])));
   }
 });
+
+test('the landscape has one square block for every episode, in its week, and none on top of another', async () => {
+  const { lay } = await import('../../web/blocks.js');
+  const day = (w, i) => new Date(Date.UTC(2026, 0, 5 + 7 * w + (i % 7))).toISOString().slice(0, 10);
+  for (const [weeks, piles] of [[60, w => 6 + (w * 7) % 19], [8, () => 18], [3, w => w === 1 ? 0 : 1], [1, () => 1]]) {
+    const list = Array.from({ length: weeks }, (_, w) => Array.from({ length: piles(w) }, (_, i) => ({ id: `${w}-${i}`, d: day(w, i), w }))).flat();
+    for (const [W, want, most] of [[1440, 135, 200], [390, 100, 160]]) {
+      const land = lay(list, W, want, most);
+      assert.equal(new Set(land.blocks.map(b => b.v.id)).size, list.length);
+      assert.equal(new Set(land.blocks.map(b => `${b.col},${b.row}`)).size, list.length);
+      assert.ok(land.height <= most && land.height > 0, `${land.height} tall`);
+      assert.ok(land.blocks.every(b => Math.floor(b.col / land.c) === b.v.w && b.depth >= 0 && (b.row + 1) * land.size <= land.height + 0.01));
+    }
+  }
+  assert.deepEqual(lay([], 1440, 135, 200).blocks, []);
+});

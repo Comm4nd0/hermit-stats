@@ -82,7 +82,8 @@ export function present() {
 export const scope = () => state.sel.length ? state.sel : present();           // hermits the charts cover
 export const vids = () => { const s = new Set(scope()); return VIDEOS.filter(v => s.has(v.h)); };
 export const comparing = () => state.sel.length >= 1 && state.sel.length <= MAX_COMPARE;
-export const color = slug => { const i = comparing() ? state.sel.indexOf(slug) : -1; return i >= 0 ? css(`--s${i + 1}`) : css('--s1'); };
+/** A selected Hermit's ore (diamond, copper, amethyst); everyone else is the green of an XP bar. */
+export const color = slug => { const i = comparing() ? state.sel.indexOf(slug) : -1; return i >= 0 ? css(`--s${i + 1}`) : css('--xp'); };
 
 /** In a chart of everyone, the selected Hermits keep their colour and the rest step back. */
 export const rankColor = slug => state.sel.length && !state.sel.includes(slug) ? css('--dim') : color(slug);
@@ -106,7 +107,7 @@ export const teamPressed = members => {
   return m.length > 0 && m.length === state.sel.length && m.every(s => state.sel.includes(s));
 };
 
-/** Round pictures for the chart axes, once they've loaded: slug -> canvas. */
+/** Pictures for the charts, once they've loaded: slug -> canvas. Square, as heads are. */
 export const FACES = {};
 
 export function loadFaces(slugs) {
@@ -115,7 +116,6 @@ export function loadFaces(slugs) {
     if (!img) return;
     const c = document.createElement('canvas'), x = c.getContext('2d');
     c.width = c.height = 48;
-    x.beginPath(); x.arc(24, 24, 24, 0, 2 * Math.PI); x.clip();
     x.drawImage(img, 0, 0, 48, 48);
     FACES[s] = c;
   }));

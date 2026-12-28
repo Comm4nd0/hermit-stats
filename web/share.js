@@ -6,6 +6,8 @@ import {
   H, MAX_COMPARE, META, VIDEOS, color, fullName, hermitcraft, name, people, season, seasonTeams, state,
   teamPressed, urlFor, writeUrl,
 } from './store.js';
+import { grassStrip } from './blocks.js';
+import { PIXEL, TEXT, refit } from './charts.js';
 import { hermitMetrics, mentionsBy, namings, talksWith } from './stats.js';
 
 const siteName = () => (META.site || location.origin).replace(/^https?:\/\//, '');
@@ -57,7 +59,7 @@ export function shareOpts(el) {
     top.className = 'cap-ctx'; top.textContent = shareContext();
     foot.className = 'cap-foot'; foot.innerHTML = `<b>${esc(siteName())}</b><span>Unofficial fan project · from every episode’s captions</span>`;
     // At most 900px wide, so the text in the picture stays readable on a wide screen.
-    const resize = () => el.querySelectorAll('.chart').forEach(d => echarts.getInstanceByDom(d)?.resize({ animation: { duration: 0 } }));
+    const resize = () => el.querySelectorAll('.chart').forEach(d => { const c = echarts.getInstanceByDom(d); if (c) refit(c); });
     el.prepend(top); el.append(foot); el.classList.add('capturing');
     if (el.offsetWidth > 900) { el.style.width = '900px'; resize(); await new Promise(r => setTimeout(r, 400)); }
     try {
@@ -74,20 +76,20 @@ export function shareOpts(el) {
 export function tileOpts(tile) {
   const id = tile.dataset.share, v = $('.v', tile).textContent, k = $('.k', tile).textContent, cmp = $('.cmp', tile)?.textContent;
   return { id, file: shareFile(id), title: `${v} ${k}`, image: () => {
-    const W = 1200, HT = 630, F = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+    const W = 1200, HT = 630;
     const cv = document.createElement('canvas');
     cv.width = W; cv.height = HT;
     const x = cv.getContext('2d');
     x.fillStyle = css('--surface'); x.fillRect(0, 0, W, HT);
-    x.fillStyle = css('--accent'); x.fillRect(0, 0, W, 12);
-    const text = (s, px, weight, ink, ty, maxW = W - 160) => { x.font = `${weight} ${px}px ${F}`; x.fillStyle = css(ink); x.fillText(fitText(x, s, maxW), 80, ty); };
-    text(shareContext(), 32, 500, '--ink-2', 110);
-    text(v, v.length > 8 ? 120 : 180, 700, '--ink', 330);
+    grassStrip(x, 0, W, 40);
+    const text = (s, px, weight, ink, ty, maxW = W - 160) => { x.font = weight > 500 ? `${px}px ${PIXEL}` : `${weight} ${px}px ${TEXT}`; x.fillStyle = css(ink); x.fillText(fitText(x, s, maxW), 80, ty); };
+    text(shareContext(), 32, 500, '--ink-2', 124);
+    text(v, v.length > 8 ? 160 : 260, 600, '--ink', 340);
     text(k, 52, 500, '--ink', 410);
     if (cmp) text(cmp, 36, 400, '--muted', 466);
     x.fillStyle = css('--grid'); x.fillRect(80, 528, W - 160, 2);
-    text(siteName(), 26, 600, '--accent', 584);
-    x.textAlign = 'right'; x.font = `400 22px ${F}`; x.fillStyle = css('--muted');
+    text(siteName(), 36, 600, '--ink', 586);
+    x.textAlign = 'right'; x.font = `400 22px ${TEXT}`; x.fillStyle = css('--muted');
     x.fillText('Unofficial fan project · from every episode’s captions', W - 80, 584);
     return new Promise(res => cv.toBlob(res, 'image/png'));
   } };
@@ -161,7 +163,7 @@ export function shareCard(slug, doc, img) {
   const shown = facts.filter(f => f[1]), cols = shown.length > 4 ? 3 : 2;
   const stats = [[fmt(m.videos), 'episodes'], [fmt(Math.round(m.hours)), 'hours of footage'], [fmt(m.words), 'words spoken'], [m.wpm ? m.wpm.toFixed(0) : '—', 'words a minute']];
 
-  const W = 1200, HT = 630, F = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+  const W = 1200, HT = 630;
   const colW = (W - 128) / cols;
   const cv = document.createElement('canvas');
   cv.width = W; cv.height = HT; cv.className = 'share-canvas';
@@ -169,23 +171,24 @@ export function shareCard(slug, doc, img) {
   cv.setAttribute('aria-label', `${fullName(slug)}, ${state.coll}: ` + [...stats.map(([v, k]) => `${v} ${k}`), ...shown.map(([k, v]) => `${k} ${v}`)].join(', '));
   const x = cv.getContext('2d');
   x.fillStyle = css('--surface'); x.fillRect(0, 0, W, HT);
-  x.fillStyle = color(slug); x.fillRect(0, 0, W, 12);
+  grassStrip(x, 0, W, 40);
   if (img) {
-    x.save(); x.beginPath(); x.arc(64 + 68, 64 + 68, 68, 0, 2 * Math.PI); x.clip(); x.drawImage(img, 64, 64, 136, 136); x.restore();
+    x.fillStyle = color(slug); x.fillRect(64, 76, 136, 136);
+    x.drawImage(img, 72, 84, 120, 120);
   }
-  const text = (s, px, weight, ink, tx, ty, maxW) => { x.font = `${weight} ${px}px ${F}`; x.fillStyle = css(ink); x.fillText(maxW ? fitText(x, s, maxW) : s, tx, ty); };
+  const text = (s, px, weight, ink, tx, ty, maxW) => { x.font = weight > 500 ? `${px}px ${PIXEL}` : `${weight} ${px}px ${TEXT}`; x.fillStyle = css(ink); x.fillText(maxW ? fitText(x, s, maxW) : s, tx, ty); };
   const left = img ? 232 : 64;
-  text(fullName(slug), 64, 700, '--ink', left, 132, W - left - 64);
-  text(hermitcraft() ? `Hermitcraft ${state.coll}` : `${season().series}: ${state.coll}`, 30, 400, '--ink-2', left, 180);
-  stats.forEach(([v, k], i) => { text(v, 56, 650, '--ink', 64 + i * 272, 306); text(k, 24, 400, '--ink-2', 64 + i * 272, 342, 250); });
+  text(fullName(slug), 92, 600, '--ink', left, 148, W - left - 64);
+  text(hermitcraft() ? `Hermitcraft ${state.coll}` : `${season().series}: ${state.coll}`, 30, 400, '--ink-2', left, 196);
+  stats.forEach(([v, k], i) => { text(v, 84, 600, '--ink', 64 + i * 272, 308); text(k, 24, 400, '--ink-2', 64 + i * 272, 344, 250); });
   x.fillStyle = css('--grid'); x.fillRect(64, 378, W - 128, 2);
   shown.forEach(([k, v], i) => {
-    const fx = 64 + (i % cols) * colW, fy = 428 + Math.floor(i / cols) * 92;
-    text(k, 22, 400, '--muted', fx, fy, colW - 24); text(v, cols > 2 ? 28 : 34, 600, '--ink', fx, fy + 40, colW - 24);
+    const fx = 64 + (i % cols) * colW, fy = 424 + Math.floor(i / cols) * 84;
+    text(k, 22, 400, '--muted', fx, fy, colW - 24); text(v, cols > 2 ? 38 : 44, 600, '--ink', fx, fy + 40, colW - 24);
   });
-  text(siteName(), 22, 600, '--accent', 64, 598);
+  text(siteName(), 30, 600, '--ink', 64, 604);
   x.textAlign = 'right';
-  text('From every episode’s captions · unofficial fan project', 20, 400, '--muted', W - 64, 598);
+  text('From every episode’s captions · unofficial fan project', 20, 400, '--muted', W - 64, 603);
 
   const file = `hermit-stats-${slug}-${state.coll.toLowerCase().replace(/\W+/g, '-')}.png`;
   const blob = () => new Promise(res => cv.toBlob(res, 'image/png'));

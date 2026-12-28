@@ -7,10 +7,11 @@ import {
   H, MAX_COMPARE, META, VIDEOS, color, comparing, friend, fullName, hermitcraft, inPage, loadFaces, loadMeta,
   loadSeason, name, pageTitle, people, present, readUrl, readVisit, seasonTeams, state, teamPressed, writeUrl,
 } from './store.js';
-import { charts } from './charts.js';
+import { charts, refit } from './charts.js';
 import { closeShare, openShare, showShared, tileOpts } from './share.js';
 import { TABS } from './tabs.js';
 import { episodePage } from './episode.js';
+import { drawLand, landEvents, landHint, paintWall } from './blocks.js';
 
 export function toggle(slug) {
   const i = state.sel.indexOf(slug);
@@ -72,11 +73,12 @@ function drawFilters() {
     b.onclick = () => selectTeam(members);
     tbox.appendChild(b);
   }
-  $('#sel-hint').textContent = !state.sel.length ? '— all of them; pick up to 3 to compare'
+  $('#sel-hint').textContent = !state.sel.length ? '— pick up to 3 to compare'
     : state.sel.length > MAX_COMPARE ? `— ${state.sel.length} selected, shown together` : '— click again to deselect';
   const list = VIDEOS;
-  $('#summary').textContent = `${state.coll} · ${full(list.length)} episodes · ${full(Math.round(hours(sum(list, v => v.dur))))} hours · ${present().length} ${people()}` + (hermitcraft() ? '' : ` (${present().filter(s => !friend(s)).length} Hermits, ${present().filter(friend).length} friends of the Hermits)`);
+  $('#summary').textContent = `${state.coll}\u00a0· ${full(list.length)} episodes\u00a0· ${full(Math.round(hours(sum(list, v => v.dur))))} hours\u00a0· ${present().length} ${people()}` + (hermitcraft() ? '' : ` (${present().filter(s => !friend(s)).length} Hermits, ${present().filter(friend).length} friends of the Hermits)`);
   $('#search-hint').textContent = `Counts every time a word or phrase is said in the selected ${people()}' episodes, and lists each moment with a link straight to it.`;
+  $('#land-hint').textContent = landHint();
   const panel = state.ep ? 'episode' : state.tab;
   for (const b of document.querySelectorAll('.tabs button')) {
     b.setAttribute('aria-selected', String(b.dataset.tab === panel));
@@ -84,6 +86,7 @@ function drawFilters() {
   }
   for (const p of document.querySelectorAll('[data-panel]')) p.classList.toggle('on', p.dataset.panel === panel);
   document.body.classList.toggle('page-status', panel === 'status');     // the status page isn't per season or Hermit
+  drawLand();
   chipRows();
 }
 
@@ -143,6 +146,16 @@ export function reset(id, token) {
 
 function applyTheme(t) {
   if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
+  showLight();
+}
+
+/** The wall for this light, and what the sun or the moon in the header does. */
+function showLight() {
+  paintWall();
+  const to = document.documentElement.dataset.theme === 'light' ? 'night' : 'day';
+  $('#theme .word').textContent = `Make it ${to}`;
+  $('#theme').title = `Make it ${to}`;
+  $('#theme').setAttribute('aria-label', `Make it ${to}`);
 }
 
 /** "Seasons 9, 10 and 11", "Season 11 and Wild Life". */
@@ -170,9 +183,14 @@ async function enterSeason(previous) {
 
 async function boot() {
   readVisit();
+  showLight();
+  // The charts are drawn once, in whatever font is there: wait for the page's own, but not long.
+  const fonts = Promise.race([Promise.all(['20px "Jersey 10"', '16px Rubik', '500 16px Rubik'].map(f => document.fonts.load(f))), new Promise(r => setTimeout(r, 2000))]).catch(() => {});
   await loadMeta();
   readUrl();
   await loadSeason();
+  await fonts;
+  landEvents();
   // Which seasons are split by voice comes from the build, not from this page's text.
   if (META.voices) $('#voice-note').textContent = META.voices.length
     ? `so in ${seasonList(META.voices)} each episode is split by voice: other Hermits’ words count as theirs, and voices it can’t place count for nobody. In other seasons, everything said in an episode counts as the channel owner’s.`
@@ -229,8 +247,9 @@ async function boot() {
     clearTimeout(rt);
     rt = setTimeout(() => {
       chipRows(false);
+      drawLand();
       if (narrow() !== wasNarrow) { wasNarrow = narrow(); update(); }     // some cards have a phone layout
-      else charts.forEach(c => c.resize());
+      else charts.forEach(refit);
     }, 120);
   });
   for (const box of document.querySelectorAll('#bar .chips, #bar .tabs')) box.addEventListener('scroll', () => chipRows(false), { passive: true });
