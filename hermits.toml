@@ -215,16 +215,17 @@ members = ["777static777", "Aureylian", "BdoubleO100", "Biffa2001", "BrenyBeast"
 # reactions and "The Movie" recuts are left out.
 
 # Final Life: 2026-10-30 to 2026-12-18. Etho, Cub and Lizzie were summoned late on as the soulmates of Bdubs, Ren
-# and Joel, and joined their teams.
+# and Joel, and joined their teams. Fruitberries played the Boogeyman, unmasked in the finale;
+# the title of that side of it, "I am the Boogeyman", doesn't name the season.
 [[collection]]
 name = "Final Life"
 series = "Life Series"
 playlist = 'final\s*life'
-video_title = '\bfinal\s*life\b'
+video_title = '\bfinal\s*life\b|^\W*i\s*am\s*the\s*boogeyman\W*$'
 starts = "2026-10-23"
 members = ["BdoubleO100", "BigB", "Dangthatsalongname", "GeminiTay", "GoodTimesWithScar", "Grian", "impulseSV",
            "InTheLittleWood", "Mumbo Jumbo", "PearlescentMoon", "Rendog", "Skizzleman", "SmallishBeans", "Solidarity",
-           "ZombieCleo", "Etho", "Cubfan135", "LDShadowLady"]
+           "ZombieCleo", "Etho", "Cubfan135", "LDShadowLady", "Fruitberries"]
 
 [collection.teams]   # factions, from the Life Series wiki
 "Bicep Boys" = ["BdoubleO100", "BigB", "SmallishBeans", "Solidarity", "Etho", "LDShadowLady"]
@@ -232,6 +233,7 @@ members = ["BdoubleO100", "BigB", "Dangthatsalongname", "GeminiTay", "GoodTimesW
 "Horse Girls" = ["InTheLittleWood", "PearlescentMoon", "ZombieCleo"]
 "Lone Wolves" = ["impulseSV", "Rendog", "Skizzleman", "Cubfan135"]
 "Team Aura" = ["Dangthatsalongname", "GeminiTay"]
+"The Boogeyman" = ["Fruitberries"]
 
 [[collection]]
 name = "Nice Life"
@@ -625,6 +627,14 @@ name = "LDShadowLady"
 short = "Lizzie"
 channel = "@ldshadowlady"
 aliases = ["lizzie", "lizzy", "lizzi", "lizzie's", "ldshadowlady", "shadowlady", "shadow lady", "lissie"]
+only_listed = true
+
+# Often just "Fruit" on camera, which is too common a word to count.
+[[hermit]]
+name = "Fruitberries"
+short = "Fruit"
+channel = "@fruitberries"
+aliases = ["fruitberries", "fruit berries", "fruitberry", "fruit berry"]
 only_listed = true
 
 # ---------------------------------------------------------------- Former Hermits
