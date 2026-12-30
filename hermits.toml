@@ -37,8 +37,8 @@
 archive_channels = ["@TheHermitcraftArchive"]
 
 # Hermit Quest, Hardcore Hermits, Hunt the Hermit and UHC only when the title is about them: regular episodes mention them
-# ("Thoughts On Hermit Quest S2", "Gold-fever & UHC Talk").
-side_series = '\bftb\b|feed\s*the\s*beast|mod\s*sauce|hermit\s*craft\W*(special\s*)?uhc|^\W*uhc\b|\buhc\s*(s\d|season|#|ep)|ultra\s*hardcore|battle\s*royale|tekkit|hermit\s*pack|gamemode\s*4|\bgm4\b|vault\s*hunters?|project\s*ozone|hermit\s*craft\W*(monster|unleashed|ultimate|infinity)\b|hermit\s*skies|hermits\s*reloaded|\buhb\b|sky\s*factory|\bstone\s*block|\[[^\]]*\bmod\]|\bmod\s+by\b|^\W*(hermit\s*quest|hardcore\s*hermits|hunt\s*the\s*hermit)'
+# ("Thoughts On Hermit Quest S2", "Gold-fever & UHC Talk"). Ren's "FEED THE BEASTFAN!" is a Final Life episode.
+side_series = '\bftb\b|feed\s*the\s*beast\b|mod\s*sauce|hermit\s*craft\W*(special\s*)?uhc|^\W*uhc\b|\buhc\s*(s\d|season|#|ep)|ultra\s*hardcore|battle\s*royale|tekkit|hermit\s*pack|gamemode\s*4|\bgm4\b|vault\s*hunters?|project\s*ozone|hermit\s*craft\W*(monster|unleashed|ultimate|infinity)\b|hermit\s*skies|hermits\s*reloaded|\buhb\b|sky\s*factory|\bstone\s*block|\[[^\]]*\bmod\]|\bmod\s+by\b|^\W*(hermit\s*quest|hardcore\s*hermits|hunt\s*the\s*hermit)'
 
 streams = '\bstream|🔴|\blive\b|\*\*\*\s*(now\s+)?finished'
 
@@ -213,6 +213,9 @@ members = ["777static777", "Aureylian", "BdoubleO100", "Biffa2001", "BrenyBeast"
 
 # The Life Series: many players keep no playlist for it, so titles matter more; their compilations,
 # reactions and "The Movie" recuts are left out.
+
+# Final Life: 2026-10-30 to 2026-12-18. Etho, Cub and Lizzie were summoned late on as the soulmates of Bdubs, Ren
+# and Joel, and joined their teams.
 [[collection]]
 name = "Final Life"
 series = "Life Series"
@@ -221,7 +224,14 @@ video_title = '\bfinal\s*life\b'
 starts = "2026-10-23"
 members = ["BdoubleO100", "BigB", "Dangthatsalongname", "GeminiTay", "GoodTimesWithScar", "Grian", "impulseSV",
            "InTheLittleWood", "Mumbo Jumbo", "PearlescentMoon", "Rendog", "Skizzleman", "SmallishBeans", "Solidarity",
-           "ZombieCleo"]
+           "ZombieCleo", "Etho", "Cubfan135", "LDShadowLady"]
+
+[collection.teams]   # factions, from the Life Series wiki
+"Bicep Boys" = ["BdoubleO100", "BigB", "SmallishBeans", "Solidarity", "Etho", "LDShadowLady"]
+"Chill Guys" = ["GoodTimesWithScar", "Grian", "Mumbo Jumbo"]
+"Horse Girls" = ["InTheLittleWood", "PearlescentMoon", "ZombieCleo"]
+"Lone Wolves" = ["impulseSV", "Rendog", "Skizzleman", "Cubfan135"]
+"Team Aura" = ["Dangthatsalongname", "GeminiTay"]
 
 [[collection]]
 name = "Nice Life"
